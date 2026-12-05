@@ -213,3 +213,100 @@ export function setHabitFrequencyInWeek(week: Hafta, name: string, siklik: Sikli
     ],
   };
 }
+
+/* --- renaming a habit ---------------------------------------------------- */
+
+/**
+ * Whether `from` can become `to`: a name is given and no other habit has it.
+ * A change of case only (koşu → Koşu) is allowed.
+ */
+export function canRenameHabit(kurallar: Kurallar | null, from: string, to: string): boolean {
+  const ad = to.trim();
+  if (!ad || ad === from) return false;
+  return !(kurallar?.gunlukAliskanliklar ?? []).some((a) => sameName(a.ad, ad) && !sameName(a.ad, from));
+}
+
+/** The habit renamed in `kurallar.json`; its frequency, todoist and hedefId stay. */
+export function renameHabitRule<K extends Kurallar>(kurallar: K, from: string, to: string): K {
+  const ad = to.trim();
+  if (!canRenameHabit(kurallar, from, ad)) return kurallar;
+  return {
+    ...kurallar,
+    gunlukAliskanliklar: (kurallar.gunlukAliskanliklar ?? []).map((a) => (sameName(a.ad, from) ? { ...a, ad } : a)),
+  };
+}
+
+/**
+ * The habit renamed in a week file, past ones included: streaks are counted
+ * by name, so a week left with the old name would end the streak there.
+ * A week without the habit, or one that already has the new name, is
+ * returned as it was.
+ */
+export function renameHabitInWeek(week: Hafta, from: string, to: string, today: string): Hafta {
+  const ad = to.trim();
+  const habits = week.gunlukAliskanliklar ?? [];
+  const habit = habits.find((a) => sameName(a.ad, from));
+  if (!ad || !habit || habits.some((a) => a !== habit && sameName(a.ad, ad))) return week;
+  return {
+    ...week,
+    gunlukAliskanliklar: habits.map((a) => (a === habit ? { ...a, ad } : a)),
+    degisiklikGunlugu: [
+      ...(week.degisiklikGunlugu ?? []),
+      { tarih: today.slice(5), not: `Alışkanlığın adı değişti: ${habit.ad} → ${ad}.` },
+    ],
+  };
+}
+
+/* --- deleting a habit ---------------------------------------------------- */
+
+/** What a delete took out of a list, so undo can put it back where it was. */
+export interface Removed<T> {
+  item: T;
+  index: number;
+}
+
+type RuleHabit = NonNullable<Kurallar["gunlukAliskanliklar"]>[number];
+
+/** The habit out of `kurallar.json`. Past weeks keep their record of it. */
+export function removeHabitRule<K extends Kurallar>(
+  kurallar: K,
+  name: string,
+): { kurallar: K; removed: Removed<RuleHabit> | null } {
+  const habits = kurallar.gunlukAliskanliklar ?? [];
+  const index = habits.findIndex((a) => sameName(a.ad, name));
+  if (index < 0) return { kurallar, removed: null };
+  return {
+    kurallar: { ...kurallar, gunlukAliskanliklar: habits.filter((_, i) => i !== index) },
+    removed: { item: habits[index]!, index },
+  };
+}
+
+/** The habit out of this week's file, ticks and all; undo puts it back. */
+export function removeHabitFromWeek(
+  week: Hafta,
+  name: string,
+  today: string,
+): { week: Hafta; removed: Removed<Aliskanlik> | null } {
+  const habits = week.gunlukAliskanliklar ?? [];
+  const index = habits.findIndex((a) => sameName(a.ad, name));
+  if (index < 0) return { week, removed: null };
+  return {
+    week: {
+      ...week,
+      gunlukAliskanliklar: habits.filter((_, i) => i !== index),
+      degisiklikGunlugu: [
+        ...(week.degisiklikGunlugu ?? []),
+        { tarih: today.slice(5), not: `Alışkanlık silindi: ${habits[index]!.ad}.` },
+      ],
+    },
+    removed: { item: habits[index]!, index },
+  };
+}
+
+/** Undo: the item back at its place, unless one by that name came in meanwhile. */
+export function putBack<T extends { ad: string }>(list: T[] | undefined, removed: Removed<T>): T[] {
+  const items = list ?? [];
+  if (items.some((a) => sameName(a.ad, removed.item.ad))) return items;
+  const at = Math.min(removed.index, items.length);
+  return [...items.slice(0, at), removed.item, ...items.slice(at)];
+}

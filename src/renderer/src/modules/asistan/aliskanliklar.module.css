@@ -107,22 +107,25 @@
   color: var(--metin-soluk);
 }
 
-/* --- changing a frequency ---------------------------------------------- */
+/* --- editing a habit --------------------------------------------------- */
 
-.siklikDugme {
+.duzenleDugme {
+  display: inline-flex;
+  align-items: baseline;
   border: none;
   background: transparent;
-  padding: 1px 4px;
-  margin-left: calc(var(--b2) - 4px);
+  padding: 2px 6px;
+  margin-left: -6px;
   border-radius: var(--r1);
   font: inherit;
+  color: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.siklikDugme:hover,
-.siklikDugme[aria-expanded="true"] {
+.duzenleDugme:hover,
+.duzenleDugme[aria-expanded="true"] {
   background: var(--vurgu-yumusak);
-  color: var(--metin);
 }
 
 .duzenleSatir td {
@@ -134,12 +137,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--b2);
-}
-
-/* No name field here: the frequency select keeps its own width. */
-.duzenle .ekleSatir > :first-child {
-  flex: 0 0 auto;
-  min-width: 0;
 }
 
 /* --- günlük ızgara ------------------------------------------------------ */

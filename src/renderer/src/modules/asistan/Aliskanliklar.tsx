@@ -1,11 +1,17 @@
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   addHabitRule,
   addHabitToWeek,
+  canRenameHabit,
   hasHabit,
   isoWeek,
   newWeek,
+  putBack,
+  removeHabitFromWeek,
+  removeHabitRule,
+  renameHabitInWeek,
+  renameHabitRule,
   setHabitFrequency,
   setHabitFrequencyInWeek,
   weekCode,
@@ -19,6 +25,7 @@ import { Kisayollar } from "@/ui/Kisayollar";
 import { useProgramWeek } from "@/ui/ProgramDays";
 import { dosyaDegistir, useDosya } from "@/veri/kanca";
 import { usePlanVerisi } from "@/veri/plan";
+import { silVeBildir } from "@/ui/toast";
 import s from "./aliskanliklar.module.css";
 
 /**
@@ -45,14 +52,18 @@ function Izgara({
   bugun,
   onCevir,
   editable,
-  onFrequency,
+  canRename,
+  onSave,
+  onDelete,
 }: {
   veri: HaftaTipi;
   bugun: string;
   onCevir: (ad: string, gunNo: number) => void;
-  /** Whether a habit's frequency can be changed here: this week, and a habit still in the rules. */
+  /** Whether a habit can be edited here: this week, and a habit still in the rules. */
   editable: (ad: string) => boolean;
-  onFrequency: (ad: string, siklik: Siklik) => Promise<boolean>;
+  canRename: (from: string, to: string) => boolean;
+  onSave: (ad: string, change: HabitChange) => Promise<boolean>;
+  onDelete: (ad: string) => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const aliskanliklar = veri.gunlukAliskanliklar ?? [];
@@ -89,19 +100,23 @@ function Izgara({
             <Fragment key={a.ad}>
               <tr>
                 <td>
-                  <span className={s.aliskanlikAd}>{a.ad}</span>
                   {canEdit ? (
+                    // Name and frequency together open the editor under the row.
                     <button
                       type="button"
-                      className={`${s.aliskanlikSiklik} ${s.siklikDugme}`}
-                      title="Sıklığı değiştir"
+                      className={s.duzenleDugme}
+                      title="Düzenle"
                       aria-expanded={editing === a.ad}
                       onClick={() => setEditing(editing === a.ad ? null : a.ad)}
                     >
-                      {siklikMetni(sik)}
+                      <span className={s.aliskanlikAd}>{a.ad}</span>
+                      <span className={s.aliskanlikSiklik}>{siklikMetni(sik)}</span>
                     </button>
                   ) : (
-                    <span className={s.aliskanlikSiklik}>{siklikMetni(sik)}</span>
+                    <>
+                      <span className={s.aliskanlikAd}>{a.ad}</span>
+                      <span className={s.aliskanlikSiklik}>{siklikMetni(sik)}</span>
+                    </>
                   )}
                 </td>
                 {veri.gunler.map((g) => {
@@ -136,11 +151,16 @@ function Izgara({
               {editing === a.ad && canEdit && (
                 <tr className={s.duzenleSatir}>
                   <td colSpan={veri.gunler.length + 2}>
-                    <FrequencyEdit
+                    <HabitEdit
                       name={a.ad}
                       current={sik}
                       bugun={bugun}
-                      onSave={onFrequency}
+                      canRename={canRename}
+                      onSave={onSave}
+                      onDelete={() => {
+                        setEditing(null);
+                        onDelete(a.ad);
+                      }}
                       onClose={() => setEditing(null)}
                     />
                   </td>
@@ -385,29 +405,48 @@ function HabitAdd({
   );
 }
 
-/** Changing a habit's frequency, opened under its row in the grid. */
-function FrequencyEdit({
+/** What the editor changes: a new name, a new frequency, or both. */
+interface HabitChange {
+  name?: string;
+  siklik?: Siklik;
+}
+
+/** Editing a habit, opened under its row in the grid: name, frequency, delete. */
+function HabitEdit({
   name,
   current,
   bugun,
+  canRename,
   onSave,
+  onDelete,
   onClose,
 }: {
   name: string;
   current: Siklik;
   bugun: string;
-  onSave: (name: string, siklik: Siklik) => Promise<boolean>;
+  canRename: (from: string, to: string) => boolean;
+  onSave: (name: string, change: HabitChange) => Promise<boolean>;
+  onDelete: () => void;
   onClose: () => void;
 }) {
+  const [newName, setNewName] = useState(name);
   const [draft, setDraft] = useState<FrequencyDraft>(() => draftOf(current));
   const [busy, setBusy] = useState(false);
+
+  const trimmed = newName.trim();
+  const renamed = trimmed !== "" && trimmed !== name;
+  const nameTaken = renamed && !canRename(name, trimmed);
   const next = siklikOf(draft, bugun, current);
-  const changed = JSON.stringify(next) !== JSON.stringify(current);
+  const frequencyChanged = JSON.stringify(next) !== JSON.stringify(current);
+  const ready = (renamed || frequencyChanged) && trimmed !== "" && !nameTaken && draftReady(draft) && !busy;
 
   const save = async () => {
-    if (!changed || !draftReady(draft) || busy) return;
+    if (!ready) return;
     setBusy(true);
-    const ok = await onSave(name, next);
+    const ok = await onSave(name, {
+      ...(renamed ? { name: trimmed } : {}),
+      ...(frequencyChanged ? { siklik: next } : {}),
+    });
     setBusy(false);
     if (ok) onClose();
   };
@@ -416,19 +455,35 @@ function FrequencyEdit({
     <div className={s.duzenle} onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <FrequencyPicker value={draft} onChange={setDraft}>
         {{
+          before: (
+            <Giris
+              value={newName}
+              aria-label="Alışkanlığın adı"
+              autoFocus
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void save()}
+            />
+          ),
           after: (
             <>
-              <Dugme tur="dolu" onClick={() => void save()} disabled={!changed || !draftReady(draft) || busy}>
+              <Dugme tur="dolu" onClick={() => void save()} disabled={!ready}>
                 Kaydet
               </Dugme>
               <Dugme tur="sade" onClick={onClose}>
                 Vazgeç
               </Dugme>
+              <Dugme tur="tehlike" ikon={<Trash2 size={15} />} onClick={onDelete} aria-label="Alışkanlığı sil">
+                Sil
+              </Dugme>
             </>
           ),
         }}
       </FrequencyPicker>
-      <p className={s.ekleNot}>Bu haftanın geçen günleri olduğu gibi kalır; yeni sıklık bugünden başlar.</p>
+      <p className={s.ekleNot}>
+        {nameTaken
+          ? "Bu adla bir alışkanlık zaten var."
+          : "Yeni sıklık bugünden başlar, geçen günler kalır. Yeni ad eski haftalara da yazılır, seri bozulmaz."}
+      </p>
     </div>
   );
 }
@@ -451,7 +506,11 @@ export function Aliskanliklar() {
   const onceki = indeks > 0 ? kodlar[indeks - 1]! : null;
   const sonraki = indeks >= 0 && indeks < kodlar.length - 1 ? kodlar[indeks + 1]! : null;
 
-  const { veri, yukleniyor, hata, disaridanDegisti, yaz } = useDosya<HaftaTipi>(`${secili}.json`);
+  const { veri, yukleniyor, hata, disaridanDegisti, yaz, degistir } = useDosya<HaftaTipi>(`${secili}.json`);
+  // Undo runs seconds later, maybe on another week: it writes this week's file
+  // through the hook only if the hook still holds that file.
+  const haftaKancasi = useRef({ secili, degistir });
+  haftaKancasi.current = { secili, degistir };
   const kuralDosyasi = useDosya<Kurallar>("kurallar.json");
 
   /**
@@ -508,13 +567,85 @@ export function Aliskanliklar() {
   };
 
   const habitExists = (name: string) => hasHabit(kuralDosyasi.veri ?? kurallar, name);
-  const frequencyEditable = (name: string) => secili === buKod && habitExists(name);
+  const habitEditable = (name: string) => secili === buKod && habitExists(name);
+  const habitCanRename = (from: string, to: string) => canRenameHabit(kuralDosyasi.veri ?? kurallar, from, to);
 
-  /** Same order as adding: rules first, then this week's file. */
-  const changeFrequency = async (name: string, siklik: Siklik): Promise<boolean> => {
-    const ruleOk = await kuralDosyasi.degistir((k) => setHabitFrequency(k ?? {}, name, siklik));
-    if (!ruleOk || !veri) return ruleOk;
-    return yaz(setHabitFrequencyInWeek(veri, name, siklik, bugun));
+  /**
+   * Same order as adding: rules first, then this week's file. A new name
+   * also goes into the earlier weeks that have the habit, so its streak and
+   * totals carry on under the new name.
+   */
+  const saveHabit = async (name: string, change: HabitChange): Promise<boolean> => {
+    const { name: to, siklik } = change;
+    const ruleOk = await kuralDosyasi.degistir((k) => {
+      let r = k ?? {};
+      if (siklik) r = setHabitFrequency(r, name, siklik);
+      if (to) r = renameHabitRule(r, name, to);
+      return r;
+    });
+    if (!ruleOk) return false;
+    let ok = true;
+    if (veri) {
+      let w = veri;
+      if (siklik) w = setHabitFrequencyInWeek(w, name, siklik, bugun);
+      if (to) w = renameHabitInWeek(w, name, to, bugun);
+      ok = await yaz(w);
+    }
+    if (to) {
+      const earlier = haftalar.filter(
+        (h) => h.kod !== buKod && (h.veri.gunlukAliskanliklar ?? []).some((a) => a.ad === name),
+      );
+      for (const h of earlier) {
+        ok =
+          (await dosyaDegistir<HaftaTipi>(`${h.kod}.json`, (w) =>
+            w ? renameHabitInWeek(w, name, to, bugun) : h.veri,
+          )) && ok;
+      }
+      if (earlier.length > 0) await tazele();
+    }
+    return ok;
+  };
+
+  /** Gone from the rules and this week at once; the toast's undo puts both back. Earlier weeks keep it. */
+  const deleteHabit = (name: string) => {
+    let rule: ReturnType<typeof removeHabitRule>["removed"] = null;
+    let week: ReturnType<typeof removeHabitFromWeek>["removed"] = null;
+    const weekFile = `${buKod}.json`;
+    const changeWeek = (f: (w: HaftaTipi | null) => HaftaTipi) =>
+      haftaKancasi.current.secili === buKod ? haftaKancasi.current.degistir(f) : dosyaDegistir<HaftaTipi>(weekFile, f);
+    silVeBildir({
+      metin: `"${name}" silindi.`,
+      hataMetni: `"${name}" silinemedi.`,
+      sil: async () => {
+        const ok = await kuralDosyasi.degistir((k) => {
+          const r = removeHabitRule(k ?? {}, name);
+          rule = r.removed;
+          return r.kurallar;
+        });
+        if (!ok) return false;
+        return changeWeek((w) => {
+          // Thrown, not written: there is no week file to take the habit out of.
+          if (!w) throw new Error("Bu haftanın dosyası yok.");
+          const r = removeHabitFromWeek(w, name, bugun);
+          week = r.removed;
+          return r.week;
+        });
+      },
+      geriKoy: async () => {
+        const back = rule;
+        const backWeek = week;
+        const rulesBack = (k: Kurallar | null): Kurallar => ({
+          ...(k ?? {}),
+          gunlukAliskanliklar: back ? putBack(k?.gunlukAliskanliklar, back) : k?.gunlukAliskanliklar,
+        });
+        if (back && !(await kuralDosyasi.degistir(rulesBack))) return false;
+        if (!backWeek) return true;
+        return changeWeek((w) => {
+          if (!w) throw new Error("Bu haftanın dosyası yok.");
+          return { ...w, gunlukAliskanliklar: putBack(w.gunlukAliskanliklar, backWeek) };
+        });
+      },
+    });
   };
 
   /** Rules first; this week's file only once they are written. */
@@ -600,8 +731,10 @@ export function Aliskanliklar() {
               veri={veri}
               bugun={bugun}
               onCevir={cevir}
-              editable={frequencyEditable}
-              onFrequency={changeFrequency}
+              editable={habitEditable}
+              canRename={habitCanRename}
+              onSave={saveHabit}
+              onDelete={deleteHabit}
             />
           ) : (
             <BosDurum baslik="Hafta dosyası yok" metin={`${secili} için kayıt bulunamadı.`} />
