@@ -9,11 +9,17 @@
 import {
   addHabitRule,
   addHabitToWeek,
+  canRenameHabit,
   expectedDays,
   hasHabit,
   isoWeek,
   isoWeekMonday,
   newWeek,
+  putBack,
+  removeHabitFromWeek,
+  removeHabitRule,
+  renameHabitInWeek,
+  renameHabitRule,
   setHabitFrequency,
   setHabitFrequencyInWeek,
   weekCode,
@@ -191,5 +197,51 @@ eq(
   [6, 7],
 );
 eq("not in the week: unchanged", setHabitFrequencyInWeek(w, "Yoga", { tip: "serbest" }, "2026-11-05"), w);
+
+/* --- renaming ------------------------------------------------------------ */
+
+eq("rename to a free name", canRenameHabit(rulesOld, "Koşu", "Sabah koşusu"), true);
+eq("rename to another habit's name", canRenameHabit(rulesOld, "Koşu", "esneme — sabah"), false);
+eq("change of case only", canRenameHabit(rulesOld, "Koşu", "KOŞU"), true);
+eq("same name or empty", [canRenameHabit(rulesOld, "Koşu", "Koşu"), canRenameHabit(rulesOld, "Koşu", "  ")], [false, false]);
+const rn = renameHabitRule(rulesOld, "esneme — sabah", " Sabah esnemesi ");
+eq("rule renamed, other fields kept", rn.gunlukAliskanliklar[0], {
+  ad: "Sabah esnemesi",
+  todoist: "Sabah esneme",
+  gunler: [1, 2, 3, 4, 5, 6, 7],
+});
+eq("refused rename leaves rules", renameHabitRule(rulesOld, "Koşu", "Esneme — sabah"), rulesOld);
+
+const wr = renameHabitInWeek(ticked, "Esneme — sabah", "Sabah esnemesi", "2026-11-05");
+eq("week: name changes, ticks and expectation stay", wr.gunlukAliskanliklar![0], {
+  ...ticked.gunlukAliskanliklar![0]!,
+  ad: "Sabah esnemesi",
+});
+eq("week: rename logged", wr.degisiklikGunlugu!.at(-1), {
+  tarih: "11-05",
+  not: "Alışkanlığın adı değişti: Esneme — sabah → Sabah esnemesi.",
+});
+eq("week without the habit unchanged", renameHabitInWeek(w, "Yoga", "Pilates", "2026-11-05"), w);
+eq("week already holding the new name unchanged", renameHabitInWeek(w, "Koşu", "esneme — sabah", "2026-11-05"), w);
+
+/* --- deleting ------------------------------------------------------------ */
+
+const del = removeHabitRule(rulesOld, "koşu");
+eq("rule removed", del.kurallar.gunlukAliskanliklar.map((a) => a.ad), ["Esneme — sabah"]);
+eq("removed item and place", del.removed, { item: rulesOld.gunlukAliskanliklar[1], index: 1 });
+eq("other fields kept", del.kurallar.alanlar, rulesOld.alanlar);
+eq("unknown name", removeHabitRule(rulesOld, "Yoga"), { kurallar: rulesOld, removed: null });
+eq("undo puts it back in place", putBack<{ ad: string }>(del.kurallar.gunlukAliskanliklar, del.removed!), rulesOld.gunlukAliskanliklar);
+
+const wd = removeHabitFromWeek(ticked, "Esneme — sabah", "2026-11-05");
+eq("week: habit gone", wd.week.gunlukAliskanliklar!.map((a) => a.ad), ["Koşu", "İngilizce — konuşma"]);
+eq("week: deletion logged", wd.week.degisiklikGunlugu!.at(-1), { tarih: "11-05", not: "Alışkanlık silindi: Esneme — sabah." });
+eq("week undo brings the ticks back first in line", putBack(wd.week.gunlukAliskanliklar, wd.removed!), ticked.gunlukAliskanliklar);
+eq(
+  "undo skipped when the name came back meanwhile",
+  putBack([{ ad: "esneme — SABAH" }], wd.removed!),
+  [{ ad: "esneme — SABAH" }],
+);
+eq("week without the habit", removeHabitFromWeek(w, "Yoga", "2026-11-05"), { week: w, removed: null });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
