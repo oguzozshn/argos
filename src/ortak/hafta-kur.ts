@@ -119,3 +119,49 @@ export function newWeek(year: number, week: number, kurallar: Kurallar, today: s
     seanslar: [],
   };
 }
+
+/* --- adding a habit ------------------------------------------------------ */
+
+const sameName = (a: string, b: string) => a.toLocaleLowerCase("tr") === b.toLocaleLowerCase("tr");
+
+/** Whether a habit by this name (case ignored) is already in the rules. */
+export function hasHabit(kurallar: Kurallar | null, name: string): boolean {
+  const ad = name.trim();
+  return (kurallar?.gunlukAliskanliklar ?? []).some((a) => sameName(a.ad, ad));
+}
+
+/**
+ * A new habit in `kurallar.json`, written in the `siklik` form. An empty name
+ * or one already there leaves the rules as they were.
+ */
+export function addHabitRule<K extends Kurallar>(kurallar: K, name: string, siklik: Siklik): K {
+  const ad = name.trim();
+  if (!ad || hasHabit(kurallar, ad)) return kurallar;
+  return { ...kurallar, gunlukAliskanliklar: [...(kurallar.gunlukAliskanliklar ?? []), { ad, siklik }] };
+}
+
+/**
+ * The same habit in a week file that is already open, so it reaches this
+ * week's grid now instead of with next week's file. Days before `today` are
+ * not expected: the habit did not exist then, and counting them would start
+ * it with misses.
+ */
+export function addHabitToWeek(week: Hafta, name: string, siklik: Siklik, today: string): Hafta {
+  const ad = name.trim();
+  const habits = week.gunlukAliskanliklar ?? [];
+  if (!ad || habits.some((a) => sameName(a.ad, ad))) return week;
+  const expected = expectedDays(siklik, week.gunler);
+  const fromToday =
+    expected === null
+      ? null
+      : expected.filter((no) => (week.gunler.find((d) => d.no === no)?.isoTarih ?? "") >= today);
+  const habit: Aliskanlik = { ad, siklik, beklenenGunler: fromToday, gunler: {} };
+  return {
+    ...week,
+    gunlukAliskanliklar: [...habits, habit],
+    degisiklikGunlugu: [
+      ...(week.degisiklikGunlugu ?? []),
+      { tarih: today.slice(5), not: `Alışkanlık eklendi: ${ad}.` },
+    ],
+  };
+}

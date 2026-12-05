@@ -25,6 +25,88 @@
   font-size: var(--y4);
 }
 
+/* --- adding a habit --------------------------------------------------- */
+
+.ekle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--b2);
+  margin-bottom: var(--b5);
+}
+
+.ekleSatir {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--b2);
+}
+
+.ekleSatir > :first-child {
+  flex: 1;
+  min-width: 220px;
+}
+
+.secim,
+.sayi {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+  background: var(--kart);
+  color: var(--metin);
+  font: inherit;
+  font-size: var(--y4);
+}
+
+.secim:focus,
+.sayi:focus {
+  outline: none;
+  border-color: var(--vurgu);
+}
+
+.sayi {
+  width: 56px;
+}
+
+.sayiAlan {
+  display: flex;
+  align-items: center;
+  gap: var(--b2);
+  font-size: var(--y4);
+  color: var(--metin-soluk);
+}
+
+.gunSecim {
+  display: flex;
+  gap: 3px;
+}
+
+.gunKutu {
+  min-width: 38px;
+  height: 28px;
+  padding: 0 4px;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+  background: transparent;
+  color: var(--metin-soluk);
+  font: inherit;
+  font-size: var(--y5);
+  cursor: pointer;
+}
+
+.gunKutuSecili {
+  border-color: var(--vurgu);
+  background: var(--vurgu-yumusak);
+  color: var(--metin);
+  font-weight: var(--sik-kalin);
+}
+
+.ekleNot {
+  margin: 0;
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
 /* --- günlük ızgara ------------------------------------------------------ */
 
 .izgara,
