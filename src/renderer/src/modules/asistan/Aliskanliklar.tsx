@@ -1,14 +1,14 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isoWeek, newWeek, weekCode } from "@ortak/hafta-kur";
-import { GUN_KISA } from "@ortak/gun";
+import { addHabitRule, addHabitToWeek, hasHabit, isoWeek, newWeek, weekCode } from "@ortak/hafta-kur";
+import { GUN_KISA, TUM_GUNLER } from "@ortak/gun";
 import { aliskanlikCevir } from "@ortak/plan-islem";
-import type { Hafta as HaftaTipi } from "@ortak/plan";
-import { aliskanlikOzet, siklikMetni, siklikOku } from "@ortak/ozet";
-import { BosDurum, Dugme, EkranBasi, Etiket, Kart, Yuklenirken } from "@/ui/bilesenler";
+import type { Hafta as HaftaTipi, Siklik } from "@ortak/plan";
+import { aliskanlikOzet, siklikMetni, siklikOku, type Kurallar } from "@ortak/ozet";
+import { BosDurum, Dugme, EkranBasi, Etiket, Giris, Kart, Yuklenirken } from "@/ui/bilesenler";
 import { Kisayollar } from "@/ui/Kisayollar";
 import { useProgramWeek } from "@/ui/ProgramDays";
-import { useDosya } from "@/veri/kanca";
+import { dosyaDegistir, useDosya } from "@/veri/kanca";
 import { usePlanVerisi } from "@/veri/plan";
 import s from "./aliskanliklar.module.css";
 
@@ -47,7 +47,7 @@ function Izgara({
     return (
       <BosDurum
         baslik="Bu haftada alışkanlık yok"
-        metin="Liste kurallar.json dosyasından gelir."
+        metin="Yukarıdan bir alışkanlık ekle."
       />
     );
   }
@@ -156,6 +156,135 @@ function Izgara({
   );
 }
 
+type FrequencyKind = "every" | "days" | "perWeek" | "interval" | "free";
+
+const FREQUENCY_LABELS: Record<FrequencyKind, string> = {
+  every: "Her gün",
+  days: "Belirli günler",
+  perWeek: "Haftada …",
+  interval: "… günde bir",
+  free: "Sıklık yok",
+};
+
+/**
+ * Adding a habit (until now the list could only be edited by hand in
+ * `kurallar.json`). The habit is written to the rules and to this week's
+ * file, so it shows in the grid now rather than with next week's file.
+ */
+function HabitAdd({
+  bugun,
+  exists,
+  onAdd,
+}: {
+  bugun: string;
+  exists: (name: string) => boolean;
+  onAdd: (name: string, siklik: Siklik) => Promise<boolean>;
+}) {
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<FrequencyKind>("every");
+  const [days, setDays] = useState<number[]>([1, 3, 5]);
+  const [count, setCount] = useState(3);
+  const [every, setEvery] = useState(2);
+  const [busy, setBusy] = useState(false);
+
+  const trimmed = name.trim();
+  const duplicate = trimmed !== "" && exists(trimmed);
+  const ready = trimmed !== "" && !duplicate && !busy && (kind !== "days" || days.length > 0);
+
+  const frequency = (): Siklik => {
+    if (kind === "days") return { tip: "gunler", gunler: [...days].sort((a, b) => a - b) };
+    if (kind === "perWeek") return { tip: "haftada", adet: count };
+    if (kind === "interval") return { tip: "aralik", her: every, baslangic: bugun };
+    if (kind === "free") return { tip: "serbest" };
+    return { tip: "gunler", gunler: [...TUM_GUNLER] };
+  };
+
+  const add = async () => {
+    if (!ready) return;
+    setBusy(true);
+    const ok = await onAdd(trimmed, frequency());
+    setBusy(false);
+    if (ok) setName("");
+  };
+
+  return (
+    <div className={s.ekle}>
+      <div className={s.ekleSatir}>
+        <Giris
+          value={name}
+          placeholder="Yeni alışkanlık: Yoga"
+          aria-label="Yeni alışkanlığın adı"
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void add()}
+        />
+        <select
+          className={s.secim}
+          value={kind}
+          aria-label="Sıklık"
+          onChange={(e) => setKind(e.target.value as FrequencyKind)}
+        >
+          {(Object.keys(FREQUENCY_LABELS) as FrequencyKind[]).map((k) => (
+            <option key={k} value={k}>
+              {FREQUENCY_LABELS[k]}
+            </option>
+          ))}
+        </select>
+        {kind === "perWeek" && (
+          <label className={s.sayiAlan}>
+            <input
+              type="number"
+              className={s.sayi}
+              min={1}
+              max={7}
+              value={count}
+              aria-label="Haftada kaç gün"
+              onChange={(e) => setCount(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
+            />
+            gün
+          </label>
+        )}
+        {kind === "interval" && (
+          <label className={s.sayiAlan}>
+            <input
+              type="number"
+              className={s.sayi}
+              min={2}
+              max={14}
+              value={every}
+              aria-label="Kaç günde bir"
+              onChange={(e) => setEvery(Math.max(2, Math.min(14, Number(e.target.value) || 2)))}
+            />
+            günde bir, bugünden
+          </label>
+        )}
+        <Dugme tur="dolu" ikon={<Plus size={15} />} onClick={() => void add()} disabled={!ready}>
+          Ekle
+        </Dugme>
+      </div>
+      {kind === "days" && (
+        <div className={s.gunSecim} role="group" aria-label="Günler">
+          {GUN_KISA.map((ad, i) => {
+            const no = i + 1;
+            const on = days.includes(no);
+            return (
+              <button
+                key={ad}
+                type="button"
+                aria-pressed={on}
+                className={on ? `${s.gunKutu} ${s.gunKutuSecili}` : s.gunKutu}
+                onClick={() => setDays(on ? days.filter((d) => d !== no) : [...days, no])}
+              >
+                {ad}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {duplicate && <p className={s.ekleNot}>Bu adla bir alışkanlık zaten var.</p>}
+    </div>
+  );
+}
+
 export function Aliskanliklar() {
   const { haftalar, kurallar, bugun, yukleniyor: listeYukleniyor, tazele } = usePlanVerisi();
   const [kod, setKod] = useState<string | null>(null);
@@ -175,6 +304,7 @@ export function Aliskanliklar() {
   const sonraki = indeks >= 0 && indeks < kodlar.length - 1 ? kodlar[indeks + 1]! : null;
 
   const { veri, yukleniyor, hata, disaridanDegisti, yaz } = useDosya<HaftaTipi>(`${secili}.json`);
+  const kuralDosyasi = useDosya<Kurallar>("kurallar.json");
 
   /**
    * Opening the week: once, and only for the week the date falls in. An
@@ -229,6 +359,24 @@ export function Aliskanliklar() {
     if (veri) void yaz(aliskanlikCevir(veri, ad, gunNo));
   };
 
+  const habitExists = (name: string) => hasHabit(kuralDosyasi.veri ?? kurallar, name);
+
+  /** Rules first; this week's file only once they are written. */
+  const addHabit = async (name: string, siklik: Siklik): Promise<boolean> => {
+    let rules: Kurallar = {};
+    const ruleOk = await kuralDosyasi.degistir((k) => (rules = addHabitRule(k ?? {}, name, siklik)));
+    if (!ruleOk) return false;
+    // A missing week file is opened with the new rules, so the habit is in it.
+    const toWeek = (w: HaftaTipi | null) =>
+      w ? addHabitToWeek(w, name, siklik, bugun) : newWeek(buHafta.year, buHafta.week, rules, bugun);
+    if (secili === buKod) {
+      const weekOk = await yaz(toWeek(veri));
+      if (weekOk && !veri) await tazele();
+      return weekOk;
+    }
+    return dosyaDegistir<HaftaTipi>(`${buKod}.json`, toWeek);
+  };
+
   return (
     <>
       <EkranBasi
@@ -280,6 +428,14 @@ export function Aliskanliklar() {
           <span>{hata}</span>
         </div>
       )}
+
+      {kuralDosyasi.hata && (
+        <div className={s.uyari}>
+          <span>{kuralDosyasi.hata}</span>
+        </div>
+      )}
+
+      <HabitAdd bugun={bugun} exists={habitExists} onAdd={addHabit} />
 
       <div className={s.dizi}>
         <Kart dolgulu={false} baslik="Günlük" not="kaçan gün telafi edilmez">

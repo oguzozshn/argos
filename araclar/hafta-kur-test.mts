@@ -7,7 +7,10 @@
  */
 
 import {
+  addHabitRule,
+  addHabitToWeek,
   expectedDays,
+  hasHabit,
   isoWeek,
   isoWeekMonday,
   newWeek,
@@ -102,6 +105,46 @@ eq(
 eq("değişiklik günlüğü tek satır", (w.degisiklikGunlugu ?? []).length, 1);
 eq("günlük tarihi MM-DD", w.degisiklikGunlugu![0]!.tarih, "11-05");
 eq("kapanış boş", w.kapanis, { tamamlanma: "", isYarayan: "", yaramayan: "", tasinan: "" });
+
+/* --- adding a habit ------------------------------------------------------ */
+
+const yoga = { tip: "gunler", gunler: [1, 3, 5] };
+const k2 = addHabitRule(kurallar, "  Yoga ", { tip: "gunler", gunler: [1, 3, 5] });
+eq("new habit goes to the rules, trimmed, in siklik form", k2.gunlukAliskanliklar.at(-1), { ad: "Yoga", siklik: yoga });
+eq("the old habits stay", k2.gunlukAliskanliklar.length, 4);
+eq("same name, other case: rules unchanged", addHabitRule(k2, "yoga", { tip: "serbest" }), k2);
+eq("empty name: rules unchanged", addHabitRule(kurallar, "   ", { tip: "serbest" }), kurallar);
+eq("hasHabit ignores case", hasHabit(k2, "YOGA"), true);
+eq("hasHabit with no rules", hasHabit(null, "Yoga"), false);
+eq(
+  "first habit into empty rules",
+  addHabitRule({ gunlukAliskanliklar: [] }, "Su", { tip: "serbest" }).gunlukAliskanliklar,
+  [{ ad: "Su", siklik: { tip: "serbest" } }],
+);
+
+// W45 runs 2–8 Nov; added on Wednesday the 4th (day 3).
+const w2 = addHabitToWeek(w, "Yoga", { tip: "gunler", gunler: [1, 3, 5] }, "2026-11-04");
+eq("week gets the habit, nothing ticked", w2.gunlukAliskanliklar!.at(-1), {
+  ad: "Yoga",
+  siklik: yoga,
+  beklenenGunler: [3, 5],
+  gunler: {},
+});
+eq(
+  "days before today are not expected",
+  addHabitToWeek(w, "Her gün", { tip: "gunler", gunler: [1, 2, 3, 4, 5, 6, 7] }, "2026-11-06")
+    .gunlukAliskanliklar!.at(-1)!.beklenenGunler,
+  [5, 6, 7],
+);
+eq(
+  "haftada keeps null",
+  addHabitToWeek(w, "Yüzme", { tip: "haftada", adet: 2 }, "2026-11-04").gunlukAliskanliklar!.at(-1)!
+    .beklenenGunler,
+  null,
+);
+eq("added in the change log", w2.degisiklikGunlugu!.at(-1), { tarih: "11-04", not: "Alışkanlık eklendi: Yoga." });
+eq("ticks of other habits kept", w2.gunlukAliskanliklar!.slice(0, 3), w.gunlukAliskanliklar);
+eq("already in the week: unchanged", addHabitToWeek(w, "koşu", { tip: "serbest" }, "2026-11-04"), w);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
