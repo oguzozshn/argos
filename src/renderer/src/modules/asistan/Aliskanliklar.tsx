@@ -1,6 +1,15 @@
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { addHabitRule, addHabitToWeek, hasHabit, isoWeek, newWeek, weekCode } from "@ortak/hafta-kur";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  addHabitRule,
+  addHabitToWeek,
+  hasHabit,
+  isoWeek,
+  newWeek,
+  setHabitFrequency,
+  setHabitFrequencyInWeek,
+  weekCode,
+} from "@ortak/hafta-kur";
 import { GUN_KISA, TUM_GUNLER } from "@ortak/gun";
 import { aliskanlikCevir } from "@ortak/plan-islem";
 import type { Hafta as HaftaTipi, Siklik } from "@ortak/plan";
@@ -35,11 +44,17 @@ function Izgara({
   veri,
   bugun,
   onCevir,
+  editable,
+  onFrequency,
 }: {
   veri: HaftaTipi;
   bugun: string;
   onCevir: (ad: string, gunNo: number) => void;
+  /** Whether a habit's frequency can be changed here: this week, and a habit still in the rules. */
+  editable: (ad: string) => boolean;
+  onFrequency: (ad: string, siklik: Siklik) => Promise<boolean>;
 }) {
+  const [editing, setEditing] = useState<string | null>(null);
   const aliskanliklar = veri.gunlukAliskanliklar ?? [];
   // Programs (Programlar) as rows of their own: their days come from the program, a tick logs the workout.
   const programlar = useProgramWeek(veri.gunler.map((g) => g.isoTarih));
@@ -69,41 +84,69 @@ function Izgara({
         {aliskanliklar.map((a) => {
           const sik = siklikOku(a, bugun);
           const yapilanSayi = veri.gunler.filter((g) => (a.gunler ?? {})[String(g.no)]).length;
+          const canEdit = editable(a.ad);
           return (
-            <tr key={a.ad}>
-              <td>
-                <span className={s.aliskanlikAd}>{a.ad}</span>
-                <span className={s.aliskanlikSiklik}>{siklikMetni(sik)}</span>
-              </td>
-              {veri.gunler.map((g) => {
-                const yapildi = Boolean((a.gunler ?? {})[String(g.no)]);
-                const bek = a.beklenenGunler;
-                const bekleniyor = !Array.isArray(bek) || bek.includes(g.no);
-                return (
-                  <td key={g.no} className={g.isoTarih === bugun ? s.bugunSutun : undefined}>
+            <Fragment key={a.ad}>
+              <tr>
+                <td>
+                  <span className={s.aliskanlikAd}>{a.ad}</span>
+                  {canEdit ? (
                     <button
                       type="button"
-                      className={[
-                        s.hucre,
-                        yapildi && s.hucreYapildi,
-                        !bekleniyor && !yapildi && s.hucreBeklenmiyor,
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                      onClick={() => onCevir(a.ad, g.no)}
-                      aria-label={`${a.ad} · ${g.ad}`}
-                      aria-pressed={yapildi}
+                      className={`${s.aliskanlikSiklik} ${s.siklikDugme}`}
+                      title="Sıklığı değiştir"
+                      aria-expanded={editing === a.ad}
+                      onClick={() => setEditing(editing === a.ad ? null : a.ad)}
                     >
-                      {yapildi ? "☑" : "☐"}
+                      {siklikMetni(sik)}
                     </button>
+                  ) : (
+                    <span className={s.aliskanlikSiklik}>{siklikMetni(sik)}</span>
+                  )}
+                </td>
+                {veri.gunler.map((g) => {
+                  const yapildi = Boolean((a.gunler ?? {})[String(g.no)]);
+                  const bek = a.beklenenGunler;
+                  const bekleniyor = !Array.isArray(bek) || bek.includes(g.no);
+                  return (
+                    <td key={g.no} className={g.isoTarih === bugun ? s.bugunSutun : undefined}>
+                      <button
+                        type="button"
+                        className={[
+                          s.hucre,
+                          yapildi && s.hucreYapildi,
+                          !bekleniyor && !yapildi && s.hucreBeklenmiyor,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        onClick={() => onCevir(a.ad, g.no)}
+                        aria-label={`${a.ad} · ${g.ad}`}
+                        aria-pressed={yapildi}
+                      >
+                        {yapildi ? "☑" : "☐"}
+                      </button>
+                    </td>
+                  );
+                })}
+                <td className={s.izgaraSon}>
+                  {yapilanSayi}/
+                  {Array.isArray(a.beklenenGunler) ? a.beklenenGunler.length : veri.gunler.length}
+                </td>
+              </tr>
+              {editing === a.ad && canEdit && (
+                <tr className={s.duzenleSatir}>
+                  <td colSpan={veri.gunler.length + 2}>
+                    <FrequencyEdit
+                      name={a.ad}
+                      current={sik}
+                      bugun={bugun}
+                      onSave={onFrequency}
+                      onClose={() => setEditing(null)}
+                    />
                   </td>
-                );
-              })}
-              <td className={s.izgaraSon}>
-                {yapilanSayi}/
-                {Array.isArray(a.beklenenGunler) ? a.beklenenGunler.length : veri.gunler.length}
-              </td>
-            </tr>
+                </tr>
+              )}
+            </Fragment>
           );
         })}
         {programlar.rows.map(({ program, cells }) => {
@@ -119,7 +162,9 @@ function Izgara({
                 const g = veri.gunler[i]!;
                 const ileride = c.date > programlar.today;
                 const harf = c.sessionId ?? "";
-                const metin = c.status === "done" ? "☑" : c.status === "skipped" ? "–" : harf;
+                // A day gone by without a workout reads like a habit's empty box, not as a red miss.
+                const metin =
+                  c.status === "done" ? "☑" : c.status === "skipped" ? "–" : c.status === "missed" ? "☐" : harf;
                 const durum = { done: "yapıldı", skipped: "atlandı", missed: "kaçtı", planned: ileride ? "planlı" : "bugün", rest: "", none: "" }[c.status];
                 return (
                   <td key={c.date} className={c.date === bugun ? s.bugunSutun : undefined}>
@@ -128,7 +173,6 @@ function Izgara({
                       className={[
                         s.hucre,
                         c.status === "done" && s.hucreYapildi,
-                        c.status === "missed" && s.hucreKacti,
                         c.status === "skipped" && s.hucreAtlandi,
                         c.status === "none" && s.hucreBeklenmiyor,
                       ]
@@ -166,6 +210,126 @@ const FREQUENCY_LABELS: Record<FrequencyKind, string> = {
   free: "Sıklık yok",
 };
 
+/** What the frequency controls hold while they are being set. */
+interface FrequencyDraft {
+  kind: FrequencyKind;
+  days: number[];
+  count: number;
+  every: number;
+}
+
+const NEW_DRAFT: FrequencyDraft = { kind: "every", days: [1, 3, 5], count: 3, every: 2 };
+
+function draftOf(siklik: Siklik): FrequencyDraft {
+  if (siklik.tip === "gunler") {
+    // Every day: picking "Belirli günler" then starts from all seven, to untick.
+    return siklik.gunler.length === 7
+      ? { ...NEW_DRAFT, days: [...TUM_GUNLER] }
+      : { ...NEW_DRAFT, kind: "days", days: [...siklik.gunler] };
+  }
+  if (siklik.tip === "haftada") return { ...NEW_DRAFT, kind: "perWeek", count: siklik.adet };
+  if (siklik.tip === "aralik") return { ...NEW_DRAFT, kind: "interval", every: siklik.her };
+  return { ...NEW_DRAFT, kind: "free" };
+}
+
+/**
+ * The draft as a `siklik`. An interval that keeps its length keeps its start
+ * too, so changing nothing does not shift its days.
+ */
+function siklikOf(d: FrequencyDraft, bugun: string, before?: Siklik): Siklik {
+  if (d.kind === "days") return { tip: "gunler", gunler: [...d.days].sort((a, b) => a - b) };
+  if (d.kind === "perWeek") return { tip: "haftada", adet: d.count };
+  if (d.kind === "interval") {
+    const baslangic = before?.tip === "aralik" && before.her === d.every ? before.baslangic : bugun;
+    return { tip: "aralik", her: d.every, baslangic };
+  }
+  if (d.kind === "free") return { tip: "serbest" };
+  return { tip: "gunler", gunler: [...TUM_GUNLER] };
+}
+
+const draftReady = (d: FrequencyDraft) => d.kind !== "days" || d.days.length > 0;
+
+/** The frequency controls, shared by adding a habit and changing one. */
+function FrequencyPicker({
+  value,
+  onChange,
+  children,
+}: {
+  value: FrequencyDraft;
+  onChange: (d: FrequencyDraft) => void;
+  /** Whatever follows the controls on their row: the name field, the buttons. */
+  children?: { before?: ReactNode; after?: ReactNode };
+}) {
+  const set = (p: Partial<FrequencyDraft>) => onChange({ ...value, ...p });
+  return (
+    <>
+      <div className={s.ekleSatir}>
+        {children?.before}
+        <select
+          className={s.secim}
+          value={value.kind}
+          aria-label="Sıklık"
+          onChange={(e) => set({ kind: e.target.value as FrequencyKind })}
+        >
+          {(Object.keys(FREQUENCY_LABELS) as FrequencyKind[]).map((k) => (
+            <option key={k} value={k}>
+              {FREQUENCY_LABELS[k]}
+            </option>
+          ))}
+        </select>
+        {value.kind === "perWeek" && (
+          <label className={s.sayiAlan}>
+            <input
+              type="number"
+              className={s.sayi}
+              min={1}
+              max={7}
+              value={value.count}
+              aria-label="Haftada kaç gün"
+              onChange={(e) => set({ count: Math.max(1, Math.min(7, Number(e.target.value) || 1)) })}
+            />
+            gün
+          </label>
+        )}
+        {value.kind === "interval" && (
+          <label className={s.sayiAlan}>
+            <input
+              type="number"
+              className={s.sayi}
+              min={2}
+              max={14}
+              value={value.every}
+              aria-label="Kaç günde bir"
+              onChange={(e) => set({ every: Math.max(2, Math.min(14, Number(e.target.value) || 2)) })}
+            />
+            günde bir
+          </label>
+        )}
+        {children?.after}
+      </div>
+      {value.kind === "days" && (
+        <div className={s.gunSecim} role="group" aria-label="Günler">
+          {GUN_KISA.map((ad, i) => {
+            const no = i + 1;
+            const on = value.days.includes(no);
+            return (
+              <button
+                key={ad}
+                type="button"
+                aria-pressed={on}
+                className={on ? `${s.gunKutu} ${s.gunKutuSecili}` : s.gunKutu}
+                onClick={() => set({ days: on ? value.days.filter((d) => d !== no) : [...value.days, no] })}
+              >
+                {ad}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * Adding a habit (until now the list could only be edited by hand in
  * `kurallar.json`). The habit is written to the rules and to this week's
@@ -181,106 +345,90 @@ function HabitAdd({
   onAdd: (name: string, siklik: Siklik) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<FrequencyKind>("every");
-  const [days, setDays] = useState<number[]>([1, 3, 5]);
-  const [count, setCount] = useState(3);
-  const [every, setEvery] = useState(2);
+  const [draft, setDraft] = useState<FrequencyDraft>(NEW_DRAFT);
   const [busy, setBusy] = useState(false);
 
   const trimmed = name.trim();
   const duplicate = trimmed !== "" && exists(trimmed);
-  const ready = trimmed !== "" && !duplicate && !busy && (kind !== "days" || days.length > 0);
-
-  const frequency = (): Siklik => {
-    if (kind === "days") return { tip: "gunler", gunler: [...days].sort((a, b) => a - b) };
-    if (kind === "perWeek") return { tip: "haftada", adet: count };
-    if (kind === "interval") return { tip: "aralik", her: every, baslangic: bugun };
-    if (kind === "free") return { tip: "serbest" };
-    return { tip: "gunler", gunler: [...TUM_GUNLER] };
-  };
+  const ready = trimmed !== "" && !duplicate && !busy && draftReady(draft);
 
   const add = async () => {
     if (!ready) return;
     setBusy(true);
-    const ok = await onAdd(trimmed, frequency());
+    const ok = await onAdd(trimmed, siklikOf(draft, bugun));
     setBusy(false);
     if (ok) setName("");
   };
 
   return (
     <div className={s.ekle}>
-      <div className={s.ekleSatir}>
-        <Giris
-          value={name}
-          placeholder="Yeni alışkanlık: Yoga"
-          aria-label="Yeni alışkanlığın adı"
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void add()}
-        />
-        <select
-          className={s.secim}
-          value={kind}
-          aria-label="Sıklık"
-          onChange={(e) => setKind(e.target.value as FrequencyKind)}
-        >
-          {(Object.keys(FREQUENCY_LABELS) as FrequencyKind[]).map((k) => (
-            <option key={k} value={k}>
-              {FREQUENCY_LABELS[k]}
-            </option>
-          ))}
-        </select>
-        {kind === "perWeek" && (
-          <label className={s.sayiAlan}>
-            <input
-              type="number"
-              className={s.sayi}
-              min={1}
-              max={7}
-              value={count}
-              aria-label="Haftada kaç gün"
-              onChange={(e) => setCount(Math.max(1, Math.min(7, Number(e.target.value) || 1)))}
+      <FrequencyPicker value={draft} onChange={setDraft}>
+        {{
+          before: (
+            <Giris
+              value={name}
+              placeholder="Yeni alışkanlık: Yoga"
+              aria-label="Yeni alışkanlığın adı"
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void add()}
             />
-            gün
-          </label>
-        )}
-        {kind === "interval" && (
-          <label className={s.sayiAlan}>
-            <input
-              type="number"
-              className={s.sayi}
-              min={2}
-              max={14}
-              value={every}
-              aria-label="Kaç günde bir"
-              onChange={(e) => setEvery(Math.max(2, Math.min(14, Number(e.target.value) || 2)))}
-            />
-            günde bir, bugünden
-          </label>
-        )}
-        <Dugme tur="dolu" ikon={<Plus size={15} />} onClick={() => void add()} disabled={!ready}>
-          Ekle
-        </Dugme>
-      </div>
-      {kind === "days" && (
-        <div className={s.gunSecim} role="group" aria-label="Günler">
-          {GUN_KISA.map((ad, i) => {
-            const no = i + 1;
-            const on = days.includes(no);
-            return (
-              <button
-                key={ad}
-                type="button"
-                aria-pressed={on}
-                className={on ? `${s.gunKutu} ${s.gunKutuSecili}` : s.gunKutu}
-                onClick={() => setDays(on ? days.filter((d) => d !== no) : [...days, no])}
-              >
-                {ad}
-              </button>
-            );
-          })}
-        </div>
-      )}
+          ),
+          after: (
+            <Dugme tur="dolu" ikon={<Plus size={15} />} onClick={() => void add()} disabled={!ready}>
+              Ekle
+            </Dugme>
+          ),
+        }}
+      </FrequencyPicker>
       {duplicate && <p className={s.ekleNot}>Bu adla bir alışkanlık zaten var.</p>}
+    </div>
+  );
+}
+
+/** Changing a habit's frequency, opened under its row in the grid. */
+function FrequencyEdit({
+  name,
+  current,
+  bugun,
+  onSave,
+  onClose,
+}: {
+  name: string;
+  current: Siklik;
+  bugun: string;
+  onSave: (name: string, siklik: Siklik) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<FrequencyDraft>(() => draftOf(current));
+  const [busy, setBusy] = useState(false);
+  const next = siklikOf(draft, bugun, current);
+  const changed = JSON.stringify(next) !== JSON.stringify(current);
+
+  const save = async () => {
+    if (!changed || !draftReady(draft) || busy) return;
+    setBusy(true);
+    const ok = await onSave(name, next);
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <div className={s.duzenle} onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <FrequencyPicker value={draft} onChange={setDraft}>
+        {{
+          after: (
+            <>
+              <Dugme tur="dolu" onClick={() => void save()} disabled={!changed || !draftReady(draft) || busy}>
+                Kaydet
+              </Dugme>
+              <Dugme tur="sade" onClick={onClose}>
+                Vazgeç
+              </Dugme>
+            </>
+          ),
+        }}
+      </FrequencyPicker>
+      <p className={s.ekleNot}>Bu haftanın geçen günleri olduğu gibi kalır; yeni sıklık bugünden başlar.</p>
     </div>
   );
 }
@@ -360,6 +508,14 @@ export function Aliskanliklar() {
   };
 
   const habitExists = (name: string) => hasHabit(kuralDosyasi.veri ?? kurallar, name);
+  const frequencyEditable = (name: string) => secili === buKod && habitExists(name);
+
+  /** Same order as adding: rules first, then this week's file. */
+  const changeFrequency = async (name: string, siklik: Siklik): Promise<boolean> => {
+    const ruleOk = await kuralDosyasi.degistir((k) => setHabitFrequency(k ?? {}, name, siklik));
+    if (!ruleOk || !veri) return ruleOk;
+    return yaz(setHabitFrequencyInWeek(veri, name, siklik, bugun));
+  };
 
   /** Rules first; this week's file only once they are written. */
   const addHabit = async (name: string, siklik: Siklik): Promise<boolean> => {
@@ -440,7 +596,13 @@ export function Aliskanliklar() {
       <div className={s.dizi}>
         <Kart dolgulu={false} baslik="Günlük" not="kaçan gün telafi edilmez">
           {veri ? (
-            <Izgara veri={veri} bugun={bugun} onCevir={cevir} />
+            <Izgara
+              veri={veri}
+              bugun={bugun}
+              onCevir={cevir}
+              editable={frequencyEditable}
+              onFrequency={changeFrequency}
+            />
           ) : (
             <BosDurum baslik="Hafta dosyası yok" metin={`${secili} için kayıt bulunamadı.`} />
           )}

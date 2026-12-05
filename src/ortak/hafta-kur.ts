@@ -1,7 +1,7 @@
 // Explicit .ts extensions: this file also runs under plain Node (araclar/hafta-kur-test.mts).
 import { AY_ADLARI, AY_TAM, GUN_ADLARI, gunEkle, gunFarki, haftaninGunu, yilAl } from "./gun.ts";
 import type { Aliskanlik, Gun, Hafta, Siklik } from "./plan.ts";
-import { siklikOku, type Kurallar } from "./ozet.ts";
+import { siklikMetni, siklikOku, type Kurallar } from "./ozet.ts";
 
 /**
  * Opening the week Argos is in.
@@ -162,6 +162,54 @@ export function addHabitToWeek(week: Hafta, name: string, siklik: Siklik, today:
     degisiklikGunlugu: [
       ...(week.degisiklikGunlugu ?? []),
       { tarih: today.slice(5), not: `Alışkanlık eklendi: ${ad}.` },
+    ],
+  };
+}
+
+/* --- changing a habit's frequency ---------------------------------------- */
+
+/**
+ * A habit's frequency changed in `kurallar.json`. The older flat `gunler`
+ * list goes, since `siklik` now says it; other fields (todoist, hedefId)
+ * stay. A name not in the rules leaves them as they were.
+ */
+export function setHabitFrequency<K extends Kurallar>(kurallar: K, name: string, siklik: Siklik): K {
+  const habits = kurallar.gunlukAliskanliklar ?? [];
+  if (!habits.some((a) => sameName(a.ad, name))) return kurallar;
+  return {
+    ...kurallar,
+    gunlukAliskanliklar: habits.map((a) => {
+      if (!sameName(a.ad, name)) return a;
+      const { gunler: _flat, ...rest } = a;
+      return { ...rest, siklik };
+    }),
+  };
+}
+
+/**
+ * The same change in the open week. The days already behind keep what was
+ * expected of them; from `today` on the new frequency decides. Ticks stay.
+ * `haftada` and `serbest` expect no particular day, so the week then has none.
+ */
+export function setHabitFrequencyInWeek(week: Hafta, name: string, siklik: Siklik, today: string): Hafta {
+  const habits = week.gunlukAliskanliklar ?? [];
+  const habit = habits.find((a) => sameName(a.ad, name));
+  if (!habit) return week;
+  const dateOf = (no: number) => week.gunler.find((d) => d.no === no)?.isoTarih ?? "";
+  const next = expectedDays(siklik, week.gunler);
+  const before = Array.isArray(habit.beklenenGunler) ? habit.beklenenGunler : null;
+  const expected =
+    next === null
+      ? null
+      : [...(before ?? []).filter((no) => dateOf(no) < today), ...next.filter((no) => dateOf(no) >= today)].sort(
+          (a, b) => a - b,
+        );
+  return {
+    ...week,
+    gunlukAliskanliklar: habits.map((a) => (a === habit ? { ...a, siklik, beklenenGunler: expected } : a)),
+    degisiklikGunlugu: [
+      ...(week.degisiklikGunlugu ?? []),
+      { tarih: today.slice(5), not: `Sıklık değişti: ${habit.ad} → ${siklikMetni(siklik)}.` },
     ],
   };
 }
