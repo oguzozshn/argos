@@ -14,6 +14,8 @@ import {
   isoWeek,
   isoWeekMonday,
   newWeek,
+  setHabitFrequency,
+  setHabitFrequencyInWeek,
   weekCode,
   weekDays,
   weekTitle,
@@ -146,5 +148,48 @@ eq("added in the change log", w2.degisiklikGunlugu!.at(-1), { tarih: "11-04", no
 eq("ticks of other habits kept", w2.gunlukAliskanliklar!.slice(0, 3), w.gunlukAliskanliklar);
 eq("already in the week: unchanged", addHabitToWeek(w, "koşu", { tip: "serbest" }, "2026-11-04"), w);
 
+
+/* --- changing a frequency ------------------------------------------------ */
+
+const rulesOld = {
+  alanlar: ["İngilizce"],
+  gunlukAliskanliklar: [
+    { ad: "Esneme — sabah", todoist: "Sabah esneme", gunler: [1, 2, 3, 4, 5, 6, 7] },
+    { ad: "Koşu", siklik: { tip: "aralik", her: 2, baslangic: "2026-08-11" } },
+  ],
+};
+const mwf = { tip: "gunler", gunler: [1, 3, 5] } as const;
+const r2 = setHabitFrequency(rulesOld, "esneme — SABAH", { tip: "gunler", gunler: [1, 3, 5] });
+eq("rule gets siklik, flat gunler goes, todoist stays", r2.gunlukAliskanliklar[0], {
+  ad: "Esneme — sabah",
+  todoist: "Sabah esneme",
+  siklik: mwf,
+});
+eq("other habits and fields untouched", [r2.gunlukAliskanliklar[1], r2.alanlar], [rulesOld.gunlukAliskanliklar[1], rulesOld.alanlar]);
+eq("unknown name: rules unchanged", setHabitFrequency(rulesOld, "Yoga", { tip: "serbest" }), rulesOld);
+
+// W45 (2–8 Nov), changed on Thursday the 5th (day 4, now not expected); "Esneme — sabah" was every day, Monday ticked.
+const ticked = {
+  ...w,
+  gunlukAliskanliklar: w.gunlukAliskanliklar!.map((a, i) => (i === 0 ? { ...a, gunler: { "1": true } } : a)),
+};
+const w3 = setHabitFrequencyInWeek(ticked, "Esneme — sabah", { tip: "gunler", gunler: [1, 3, 5] }, "2026-11-05");
+eq("past days keep their expectation, new rule from today", w3.gunlukAliskanliklar![0]!.beklenenGunler, [1, 2, 3, 5]);
+eq("siklik written to the week", w3.gunlukAliskanliklar![0]!.siklik, mwf);
+eq("ticks kept", w3.gunlukAliskanliklar![0]!.gunler, { "1": true });
+eq("change logged", w3.degisiklikGunlugu!.at(-1), { tarih: "11-05", not: "Sıklık değişti: Esneme — sabah → Pzt Çar Cum." });
+eq(
+  "to haftada: no particular day",
+  setHabitFrequencyInWeek(ticked, "Esneme — sabah", { tip: "haftada", adet: 3 }, "2026-11-05").gunlukAliskanliklar![0]!
+    .beklenenGunler,
+  null,
+);
+eq(
+  "from serbest to every day: only today on",
+  setHabitFrequencyInWeek(w, "İngilizce — konuşma", { tip: "gunler", gunler: [1, 2, 3, 4, 5, 6, 7] }, "2026-11-07")
+    .gunlukAliskanliklar![2]!.beklenenGunler,
+  [6, 7],
+);
+eq("not in the week: unchanged", setHabitFrequencyInWeek(w, "Yoga", { tip: "serbest" }, "2026-11-05"), w);
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

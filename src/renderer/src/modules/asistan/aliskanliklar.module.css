@@ -107,6 +107,41 @@
   color: var(--metin-soluk);
 }
 
+/* --- changing a frequency ---------------------------------------------- */
+
+.siklikDugme {
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  margin-left: calc(var(--b2) - 4px);
+  border-radius: var(--r1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.siklikDugme:hover,
+.siklikDugme[aria-expanded="true"] {
+  background: var(--vurgu-yumusak);
+  color: var(--metin);
+}
+
+.duzenleSatir td {
+  padding: var(--b3) var(--b6) var(--b4);
+  background: var(--zemin-alt);
+}
+
+.duzenle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--b2);
+}
+
+/* No name field here: the frequency select keeps its own width. */
+.duzenle .ekleSatir > :first-child {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
 /* --- günlük ızgara ------------------------------------------------------ */
 
 .izgara,
@@ -219,12 +254,6 @@
 /* Programs' rows (Programlar): the session letter on its day, red when missed. */
 .programSatiri td {
   border-top-style: dashed;
-}
-
-.hucreKacti {
-  border-color: var(--hata);
-  color: var(--hata);
-  background: var(--hata-yumusak);
 }
 
 .hucreAtlandi {
