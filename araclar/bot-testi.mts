@@ -82,9 +82,10 @@ kontrol("olmayan gün", tarihSozcugu("31.02", BUGUN) === null);
 kontrol("rastgele sözcük", tarihSozcugu("toplantı", BUGUN) === null);
 
 console.log("\nkomutlar");
-kontrol("/bugun", esit(komutCoz("/bugun", BUGUN), { tur: "gun", tarih: BUGUN }));
-kontrol("/yarin@ArgosBot", esit(komutCoz("/yarin@ArgosBot", BUGUN), { tur: "gun", tarih: "2026-09-20" }));
-kontrol("/gun cuma", esit(komutCoz("/gun cuma", BUGUN), { tur: "gun", tarih: "2026-09-25" }));
+kontrol("/bugun", esit(komutCoz("/bugun", BUGUN), { tur: "bugun" }));
+kontrol("/bugün@ArgosBot", esit(komutCoz("/bugün@ArgosBot", BUGUN), { tur: "bugun" }));
+kontrol("/yarin artık bilinmiyor", komutCoz("/yarin", BUGUN).tur === "hata");
+kontrol("/gun artık bilinmiyor", komutCoz("/gun cuma", BUGUN).tur === "hata");
 kontrol("düz metin Todoist'e", esit(komutCoz("süt al yarın", BUGUN), { tur: "todoist", metin: "süt al yarın" }));
 kontrol("/not", esit(komutCoz("/not  faturayı sor ", BUGUN), { tur: "not", metin: "faturayı sor" }));
 kontrol("/not boş hata", komutCoz("/not", BUGUN).tur === "hata");

@@ -87,7 +87,8 @@ try {
   const m = metinler().at(-1) ?? "";
   console.log(m.replace(/^/gm, "    | "));
   kontrol("plan satırı, HTML kaçışlı", m.includes("09:00  Literatür &lt;okuma&gt;"));
-  kontrol("düğmeler", JSON.stringify(cagrilar.at(-1)?.govde.reply_markup ?? "").includes("gun:"));
+  const klavye = JSON.stringify(cagrilar.at(-1)?.govde.reply_markup ?? "");
+  kontrol("yalnızca yenile düğmesi var (Önceki/Sonraki yok)", klavye.includes(`gun:${bugun}`) && !klavye.includes("Önceki") && !klavye.includes("Sonraki"));
 
   console.log("\nkuyruk");
   cagrilar = [];
@@ -123,7 +124,8 @@ try {
       callback_query: { id: "cq", data: `gun:${gunEkle(bugun, 1)}`, message: { message_id: 77, chat: { id: 42 } } },
     }),
   });
-  kontrol("mesaj yerinde düzenlenir", cagrilar.some((c) => c.yol.endsWith("editMessageText") && c.govde.message_id === 77));
+  const duzen = cagrilar.find((c) => c.yol.endsWith("editMessageText") && c.govde.message_id === 77);
+  kontrol("eski gün düğmesi mesajı bugüne yeniler", Boolean(duzen && String(duzen.govde.text ?? "").includes("09:00  Literatür &lt;okuma&gt;")));
   kontrol("düğme cevaplanır", cagrilar.some((c) => c.yol.endsWith("answerCallbackQuery")));
 
   console.log("\nsonuç");
