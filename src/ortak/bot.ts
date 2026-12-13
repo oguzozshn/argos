@@ -332,7 +332,7 @@ export function notKaydiniUygula(
 /* --- komutlar ------------------------------------------------------------ */
 
 export type Komut =
-  | { tur: "gun"; tarih: string }
+  | { tur: "bugun" }
   | { tur: "slot"; tarih: string; saat: string; sureDk: number; alan: string | null; konu: string }
   | { tur: "not"; metin: string }
   | { tur: "kapat"; metin: string }
@@ -344,7 +344,6 @@ export const VARSAYILAN_SURE_DK = 60;
 
 export const KOMUTLAR = [
   { komut: "bugun", aciklama: "Bugünün planı ve görevleri" },
-  { komut: "yarin", aciklama: "Yarının planı ve görevleri" },
   { komut: "ekle", aciklama: "Plana slot ekle: /ekle yarın 16:00 Tez okuma 90dk" },
   { komut: "kapat", aciklama: "Bugünün görevini/slotunu kapat: /kapat evden çık" },
   { komut: "not", aciklama: "Hatırla'ya not ekle" },
@@ -354,7 +353,6 @@ export const KOMUTLAR = [
 export const YARDIM_METNI = [
   "<b>Komutlar</b>",
   "/bugun — bugünün planı ve görevleri",
-  "/yarin — yarının planı",
   "/ekle [gün] SS:DD konu [süre] [#alan] — plana slot",
   "   örn. <code>/ekle yarın 16:00 Tez okuma 90dk #Tez</code>",
   "   gün: bugün, yarın, pzt…paz ya da 25.09; süre: 45dk, 1.5sa (varsayılan 60dk)",
@@ -445,15 +443,7 @@ export function komutCoz(ham: string, bugun: string): Komut {
       return { tur: "yardim" };
     case "bugun":
     case "bugün":
-      return { tur: "gun", tarih: bugun };
-    case "yarin":
-    case "yarın":
-      return { tur: "gun", tarih: gunEkle(bugun, 1) };
-    case "gun":
-    case "gün": {
-      const t = tarihSozcugu(govde, bugun);
-      return t ? { tur: "gun", tarih: t } : { tur: "hata", mesaj: "Gün anlaşılmadı. Örnek: /gun cuma ya da /gun 25.09" };
-    }
+      return { tur: "bugun" };
     case "not":
       return govde.trim()
         ? { tur: "not", metin: govde.trim() }

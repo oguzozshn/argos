@@ -33,9 +33,8 @@ import {
   type KuyrukKaydi,
   type KuyrukSonucu,
 } from "../../src/ortak/bot.ts";
-import { gunEkle } from "../../src/ortak/gun.ts";
 import type { TodoistGorev } from "../../src/ortak/tipler.ts";
-import { bugunVeGecikmis, hizliEkle, kapat, tarihAraligi } from "../../src/main/todoist-cekirdek.ts";
+import { bugunVeGecikmis, hizliEkle, kapat } from "../../src/main/todoist-cekirdek.ts";
 import {
   dugmeyiCevapla,
   duzenle,
@@ -93,7 +92,7 @@ export default {
     const bugun = bugunIstanbul();
     // Günde bir sabah özeti; aradaki turlar yaklaşan slotlara bakar.
     if (olay.cron === "0 5 * * *") {
-      const g = await gunIcerik(env, bugun, bugun);
+      const g = await gunIcerik(env, bugun);
       await gonder(env.TELEGRAM_TOKEN, env.SAHIP_CHAT_ID, g.metin, g.klavye);
       // Komut menüsü Telegram'da duruyor, dağıtımla güncellenmiyor. Günde bir
       // yazılıyor ki KOMUTLAR'a eklenen komut menüde eksik kalmasın. Özet
@@ -301,8 +300,8 @@ async function mesaj(env: Env, updateId: number, chatId: number, metin: string):
     case "hata":
       await yaz(kacis(k.mesaj));
       return;
-    case "gun": {
-      const g = await gunIcerik(env, k.tarih, bugun);
+    case "bugun": {
+      const g = await gunIcerik(env, bugun);
       await yaz(g.metin, g.klavye);
       return;
     }
@@ -318,7 +317,7 @@ async function mesaj(env: Env, updateId: number, chatId: number, metin: string):
       return;
     }
     case "kapat": {
-      const { slotlar, gorevler, gorevHatasi } = await acikIsler(env, bugun, bugun);
+      const { slotlar, gorevler, gorevHatasi } = await acikIsler(env, bugun);
       const uyari = gorevHatasi ? `\n⚠️ Todoist görevleri alınamadı: ${kacis(gorevHatasi)}` : "";
       const sonuc = kapatCoz(k.metin, slotlar, gorevler);
       if (sonuc.tur !== "tek") {
@@ -381,7 +380,8 @@ async function mesaj(env: Env, updateId: number, chatId: number, metin: string):
 }
 
 /**
- * Düğmeler: `gun:<iso>` günü değiştirir; mesaj yerinde yenilenir.
+ * Düğmeler: `gun:<iso>` mesajı bugünün güncel görünümüyle yerinde yeniler
+ * (eski sohbet mesajlarındaki farklı tarihli düğmeler de bugüne döner).
  *
  * `slot:` yalnız tek slotluk hatırlatma mesajında üretilir: orada hangi işin
  * kastedildiği açık, gün listesindeki gibi kırpılmış bir seçim yok. Gün
@@ -441,32 +441,28 @@ async function dugme(
     cevap = "⏳ İşaretlendi — Argos açılınca plana işlenecek";
   }
 
-  const g = await gunIcerik(env, tarih, bugun);
+  const g = await gunIcerik(env, bugun);
   await duzenle(env.TELEGRAM_TOKEN, chatId, q.message.message_id, g.metin, g.klavye);
   await dugmeyiCevapla(env.TELEGRAM_TOKEN, q.id, cevap);
 }
 
 /**
- * Mesajın düğmeleri yalnız gün gezintisi. İşler zaten mesajın gövdesinde
- * yazıyor; her biri için ayrı düğme listeyi ikinci kez, kırpılmış hâlde
- * gösteriyordu. Kapatma artık `/kapat <ad>` ile.
+ * Mesajın düğmesi yalnız yenileme — bot yalnızca bugünü gösterir.
+ * İşler zaten mesajın gövdesinde yazıyor; kapatma `/kapat <ad>` ile.
  */
-function gunKlavyesi(tarih: string, bugun: string): Klavye {
-  const gez = [{ text: "🔄 Yenile", callback_data: `gun:${tarih}` }];
-  if (tarih > bugun) gez.unshift({ text: "◀️ Önceki", callback_data: `gun:${gunEkle(tarih, -1)}` });
-  gez.push({ text: "Sonraki ▶️", callback_data: `gun:${gunEkle(tarih, 1)}` });
-  return [gez];
+function gunKlavyesi(bugun: string): Klavye {
+  return [[{ text: "🔄 Yenile", callback_data: `gun:${bugun}` }]];
 }
 
-/** Bir günün mesajı ve düğmeleri: KV'deki görünüm + kuyruk + canlı Todoist. */
-async function gunIcerik(env: Env, tarih: string, bugun: string): Promise<{ metin: string; klavye: Klavye }> {
+/** Bugünün mesajı ve düğmesi: KV'deki görünüm + kuyruk + canlı Todoist. */
+async function gunIcerik(env: Env, bugun: string): Promise<{ metin: string; klavye: Klavye }> {
   const [anlik, kuyruk, gorevler] = await Promise.all([
     env.ARGOS.get<Anlik>(ANLIK, "json"),
     bekleyenler(env),
-    gununGorevleri(env, tarih, bugun),
+    gununGorevleri(env),
   ]);
-  const hepsi = "hata" in gorevler ? gorevler : [...gorevler, ...localTasksForDay(anlik, tarih, bugun, kuyruk)];
-  return { metin: gunMesaji(tarih, bugun, anlik, hepsi, kuyruk), klavye: gunKlavyesi(tarih, bugun) };
+  const hepsi = "hata" in gorevler ? gorevler : [...gorevler, ...localTasksForDay(anlik, bugun, bugun, kuyruk)];
+  return { metin: gunMesaji(bugun, bugun, anlik, hepsi, kuyruk), klavye: gunKlavyesi(bugun) };
 }
 
 /**
@@ -476,35 +472,28 @@ async function gunIcerik(env: Env, tarih: string, bugun: string): Promise<{ meti
  */
 async function acikIsler(
   env: Env,
-  tarih: string,
   bugun: string,
 ): Promise<{ slotlar: AnlikSlot[]; gorevler: TodoistGorev[]; gorevHatasi: string | null }> {
   const [anlik, kuyruk, gorevler] = await Promise.all([
     env.ARGOS.get<Anlik>(ANLIK, "json"),
     bekleyenler(env),
-    gununGorevleri(env, tarih, bugun),
+    gununGorevleri(env),
   ]);
   const isaretlenen = new Set(
-    kuyruk.filter((k) => k.tur === "durum" && k.tarih === tarih).map((k) => (k.tur === "durum" ? k.slotId : "")),
+    kuyruk.filter((k) => k.tur === "durum" && k.tarih === bugun).map((k) => (k.tur === "durum" ? k.slotId : "")),
   );
   return {
-    slotlar: (anlik?.gunler[tarih]?.slotlar ?? []).filter((s) => s.durum === "planli" && !isaretlenen.has(s.id)),
+    slotlar: (anlik?.gunler[bugun]?.slotlar ?? []).filter((s) => s.durum === "planli" && !isaretlenen.has(s.id)),
     // Argos-local tasks come from the snapshot, so they stay findable even when Todoist fails.
-    gorevler: [...("hata" in gorevler ? [] : gorevler), ...localTasksForDay(anlik, tarih, bugun, kuyruk)],
+    gorevler: [...("hata" in gorevler ? [] : gorevler), ...localTasksForDay(anlik, bugun, bugun, kuyruk)],
     gorevHatasi: "hata" in gorevler ? gorevler.hata : null,
   };
 }
 
-/**
- * Bugün için bugün + gecikmişler (Argos'un Bugün kartıyla aynı süzgeç);
- * başka gün için yalnızca o güne düşenler. Todoist'in aralık süzgeci uçları
- * dışladığı için bir gün pay bırakılıp sonra elenir.
- */
-async function gununGorevleri(env: Env, tarih: string, bugun: string): Promise<TodoistGorev[] | { hata: string }> {
+/** Bugün + gecikmişler (Argos'un Bugün kartıyla aynı süzgeç). */
+async function gununGorevleri(env: Env): Promise<TodoistGorev[] | { hata: string }> {
   try {
-    if (tarih === bugun) return await bugunVeGecikmis(env.TODOIST_TOKEN);
-    const hepsi = await tarihAraligi(env.TODOIST_TOKEN, gunEkle(tarih, -1), gunEkle(tarih, 1));
-    return hepsi.filter((g) => g.tarih?.slice(0, 10) === tarih);
+    return await bugunVeGecikmis(env.TODOIST_TOKEN);
   } catch (e) {
     return { hata: e instanceof Error ? e.message : String(e) };
   }
