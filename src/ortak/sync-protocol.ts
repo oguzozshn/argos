@@ -31,7 +31,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObj
 export interface OpInput {
   /** Chosen by the client, unique forever (a UUID). Pushing it twice is harmless. */
   opId: string;
-  /** e.g. `harcama.islem`. */
+  /** `file` or `file.item`; see `sync/README.md`. */
   collection: string;
   recordId: string;
   kind: OpKind;
@@ -114,8 +114,11 @@ export const LIMITS = {
   opsPerPush: 500,
   /** The whole request body, bytes. */
   pushBytes: 1_000_000,
-  /** One op's body, bytes of its JSON. */
-  bodyBytes: 32_000,
+  /**
+   * One op's body, bytes of its JSON. Whole files travel as one record
+   * (`file`, see `sync/README.md`), so this is sized for a large settings file.
+   */
+  bodyBytes: 256_000,
   collectionLength: 64,
   recordIdLength: 128,
   opIdLength: 128,
@@ -125,7 +128,7 @@ export const LIMITS = {
   stateMax: 1000,
 } as const;
 
-/** Lowercase, dot-separated words: `harcama.islem`, `aliskanlik.isaret`. */
+/** Lowercase, dot-separated words: `file`, `file.item`. */
 export const COLLECTION_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 
 /* --- validation ------------------------------------------------------------- */

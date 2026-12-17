@@ -6,8 +6,8 @@ Workers Free plan.
 
 The server knows nothing about expenses or habits. It stores operations on
 records named `(collection, recordId)` and builds each record's current state
-from them. What a collection means is the clients' business; the collections
-in use are listed under [Collections](#collections).
+from them. What a collection means is the clients' business; Argos maps its
+whole data folder onto two, see [Collections](#collections).
 
 ```
 sync/src/index.ts           Worker (HTTP, tokens) and the Durable Object
@@ -56,13 +56,15 @@ Errors are `{ "error": code, "message": text }`:
 
 ```json
 { "ops": [
-  { "opId": "6f1c…", "collection": "harcama.islem", "recordId": "h-m4x9-ab12c",
+  { "opId": "6f1c…", "collection": "file.item",
+    "recordId": "harcama/2026-12.json#islemler#h-m4x9-ab12c",
     "kind": "put", "body": { "id": "h-m4x9-ab12c", "kurus": 4500, "…": "…" },
     "clientTime": "2026-12-17T10:00:00.000Z" },
-  { "opId": "9a0e…", "collection": "harcama.islem", "recordId": "h-m4x9-ab12c",
+  { "opId": "9a0e…", "collection": "file.item",
+    "recordId": "harcama/2026-12.json#islemler#h-m4x9-ab12c",
     "kind": "patch", "body": { "not": "simit + çay" }, "clientTime": "…" },
-  { "opId": "c3d2…", "collection": "harcama.islem", "recordId": "h-old",
-    "kind": "delete", "clientTime": "…" }
+  { "opId": "c3d2…", "collection": "file",
+    "recordId": "W38.json", "kind": "delete", "clientTime": "…" }
 ] }
 ```
 
@@ -75,7 +77,7 @@ Errors are `{ "error": code, "message": text }`:
   harmless: it is not stored twice and comes back with `duplicate: true` and
   its first `seq`. **So a client retries a push whose answer it never got,
   with the same opIds.**
-- Limits: 500 ops per push, 1 MB per request, 32 KB per op body, collection
+- Limits: 500 ops per push, 1 MB per request, 256 KB per op body, collection
   ≤ 64 characters matching `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`, recordId
   and opId ≤ 128 characters without control characters.
 
@@ -99,10 +101,10 @@ device's own ops come back too; applying them again is harmless.
 
 Live records (deleted ones left out), ordered by collection and id, for a
 device that has nothing yet. `prefix` narrows to collections starting with it
-(`harcama.`). `limit` defaults to 500, at most 1000.
+(`file`). `limit` defaults to 500, at most 1000.
 
 ```json
-{ "records": [ { "collection": "harcama.islem", "recordId": "…", "seq": 41,
+{ "records": [ { "collection": "file.item", "recordId": "…", "seq": 41,
                  "deleted": false, "body": { … } } ],
   "head": 43, "next": "…" }
 ```
@@ -134,24 +136,42 @@ page already showed changes nothing.
 
 ## Collections
 
-The record body is the object exactly as Argos stores it in its JSON file,
-`id` included. Field names stay as they are (Turkish); nothing is renamed on
-the wire.
+Every module syncs through one generic mapping of the data folder, so a new
+module or a new file needs no change on either side. Two collections:
 
-| Collection | recordId | Body | File |
-|---|---|---|---|
-| `harcama.islem` | `Islem.id` | `Islem` | `harcama/<tarih YYYY-MM>.json` → `islemler` |
-| `harcama.kategori` | `Kategori.id` | `Kategori` | `harcama/tanimlar.json` → `kategoriler` |
-| `harcama.hesap` | `Hesap.id` | `Hesap` | `harcama/tanimlar.json` → `hesaplar` |
-| `harcama.butce` | `Butce.kategoriId` | `Butce` | `harcama/tanimlar.json` → `butceler` |
-| `harcama.duzenli` | `Duzenli.id` | `Duzenli` | `harcama/tanimlar.json` → `duzenliler` |
-| `harcama.ayarlar` | `ayarlar` (one record) | `Ayarlar` | `harcama/tanimlar.json` → `ayarlar` |
+| Collection | recordId | Body |
+|---|---|---|
+| `file` | the file's path in the data folder, `/`-separated: `kurallar.json`, `W50.json`, `roadmap/ai.json`, `harcama/2026-12.json` | the file's top-level object, with each split array replaced by its order (below) |
+| `file.item` | `<path>#<key>#<id>`: `harcama/2026-12.json#islemler#h-m4x9-ab12c` | one element of a split array, exactly as in the file |
 
-Not synced yet: `harcama/ekstre.json` (category rules and import batches).
-Statement import stays on the PC; the transactions it creates do sync.
+**Split arrays.** A top-level key whose value is a non-empty array in which
+every element is an object with a non-empty string `id`, unique in that
+array, is split: each element becomes a `file.item` record, and in the `file`
+body the array is replaced by `{ "$items": [<ids in file order>] }`. Anything
+else (objects, nested arrays, arrays of strings, empty arrays) stays in the
+`file` body as it is.
 
-A new collection needs no server change: add a row here and teach the
-clients.
+**Writing a file back** from records: take the `file` body; for each
+`{ "$items": [...] }`, put the live `file.item` records of that path and key
+in that order, then append items the order does not list, sorted by id (two
+devices adding at once each wrote an order without the other's item); drop
+ids the order lists that have no live record. An empty result is `[]`.
+
+**Granularity.** Items merge per field; a `file` body merges per top-level
+key. Two devices adding transactions, ticking different slots or editing
+different tasks never lose each other's change. Two devices editing the same
+non-split top-level key (for example the habit grid of one week, which is
+not an `id` array) keep the later push.
+
+**Moves.** An item that moves to another file (a transaction whose date moved
+to another month) is a delete under the old path and a put under the new.
+
+**A top-level value that is not an object** is stored as `{ "$value": <json> }`.
+
+**Not synced:** the `sync/` folder (the PC's private Todoist mirror and
+outbox), `*.bak`, `*.tmp`, files and folders starting with `.`, anything that
+is not `.json`. Todoist tasks sync through Todoist itself; each device talks
+to Todoist with its own copy of the token.
 
 ## Running it
 
