@@ -129,6 +129,7 @@ src/
               ekstre · ekstre-xlsx · ekstre-aktar
   renderer/   arayüz: modules · ui · veri · app
 araclar/      testler ve parite koşumu
+sync/         sync server between devices (Cloudflare) — see sync/README.md
 ```
 
 `ortak/` altındaki hiçbir şey Electron'a ya da DOM'a bağlı değil. Testler

@@ -4,7 +4,9 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/ortak/**/*",
-    "araclar/**/*"
+    "araclar/**/*",
+    "sync/src/auth.ts",
+    "sync/src/core.ts"
   ],
   "compilerOptions": {
     "composite": true,

@@ -1,0 +1,17 @@
+# Argos sync server — Cloudflare Worker + one SQLite Durable Object.
+# Local:  npm run sync:dev      Deploy: npm run sync:deploy
+# Secrets are NOT here: `npx wrangler secret put SYNC_TOKENS -c sync/wrangler.toml`
+# (locally sync/.dev.vars). See sync/README.md.
+
+name = "argos-sync"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+
+[[durable_objects.bindings]]
+name = "SYNC"
+class_name = "SyncLog"
+
+# SQLite-backed Durable Objects are the kind the Workers Free plan offers.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncLog"]
