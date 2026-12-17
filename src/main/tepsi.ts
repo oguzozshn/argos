@@ -26,6 +26,13 @@ let simgeVar = false;
 let kisayolAlindi = true;
 /** Telegram eşitlemesinin son hâli; ayar yoksa null ve menüde satır yok. */
 let botDurumu: { tamam: boolean; zaman: Date; hata?: string } | null = null;
+/** Veri eşitlemesinin son hâli; ayar yoksa null ve menüde satır yok. */
+export interface TepsiSyncDurumu {
+  sonBasarili: Date | null;
+  bekleyen: number;
+  hata?: string | null;
+}
+let syncDurumu: TepsiSyncDurumu | null = null;
 /** Günlük yedeğin son hâli; henüz denenmediyse null. */
 let yedekDurumu: { tamam: true; gun: string } | { tamam: false; hata: string } | null = null;
 /** Yedek klasörünü açan eylem; döngüsel içe aktarmayı önlemek için dışarıdan verilir. */
@@ -87,6 +94,12 @@ export function tepsiBotDurumu(d: typeof botDurumu): void {
   menuKur();
 }
 
+/** Veri eşitlemesinin sonucu; menüdeki durum satırı güncellenir. */
+export function tepsiSyncDurumu(d: TepsiSyncDurumu | null): void {
+  syncDurumu = d;
+  menuKur();
+}
+
 /** Günlük yedeğin sonucu; menüdeki "Yedekleri aç" satırı güncellenir. */
 export function tepsiYedekDurumu(d: typeof yedekDurumu): void {
   yedekDurumu = d;
@@ -114,14 +127,36 @@ function botSatiri(): MenuItemConstructorOptions[] {
   const label = botDurumu.tamam
     ? `Telegram: son eşitleme ${saat}`
     : `Telegram: eşitlenemedi (${saat}) — ${botDurumu.hata ?? "bilinmeyen hata"}`;
-  return [{ label, enabled: false }, { type: "separator" }];
+  return [{ label, enabled: false }];
+}
+
+function syncSatiri(): MenuItemConstructorOptions[] {
+  if (!syncDurumu) return [];
+  const saat = syncDurumu.sonBasarili
+    ? syncDurumu.sonBasarili.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
+    : null;
+  const bekleyen = syncDurumu.bekleyen > 0 ? `${syncDurumu.bekleyen} bekliyor` : null;
+  let label: string;
+  if (syncDurumu.hata) {
+    const detay = [saat ? `son ${saat}` : null, bekleyen].filter(Boolean).join(" · ");
+    label = detay
+      ? `Eşitleme: hata (${detay}) — ${syncDurumu.hata}`
+      : `Eşitleme: hata — ${syncDurumu.hata}`;
+  } else if (saat) {
+    label = bekleyen ? `Eşitleme: son ${saat} · ${bekleyen}` : `Eşitleme: son ${saat}`;
+  } else {
+    label = bekleyen ? `Eşitleme: ${bekleyen}` : "Eşitleme: bekliyor";
+  }
+  return [{ label, enabled: false }];
 }
 
 function menuKur(): void {
   const kisayolVar = kisayolAlindi;
+  const durumSatirlari = [...botSatiri(), ...syncSatiri()];
+  const ust = durumSatirlari.length > 0 ? [...durumSatirlari, { type: "separator" as const }] : [];
   tepsi?.setContextMenu(
     Menu.buildFromTemplate([
-      ...botSatiri(),
+      ...ust,
       { label: "Argos'u aç", click: anaPencereyiGoster },
       {
         label: kisayolVar ? `Hızlı görev ekle\t${KISAYOL_METNI}` : "Hızlı görev ekle (kısayol alınamadı)",
