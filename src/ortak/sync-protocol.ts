@@ -15,6 +15,8 @@
  *   deletes it (`delete`).
  * - Later `seq` wins. Two devices patching different fields of one record
  *   both keep their change; patching the same field, the later push wins.
+ * - A `patch` removes fields by naming them in `$unset`; `null` is a value
+ *   like any other, never a removal.
  * - A deleted record stays deleted: a `patch` after a `delete` is ignored.
  *   Only a `put` brings it back.
  */
@@ -35,7 +37,10 @@ export interface OpInput {
   collection: string;
   recordId: string;
   kind: OpKind;
-  /** `put`: the whole record. `patch`: the fields to set. `delete`: absent. */
+  /**
+   * `put`: the whole record. `patch`: the fields to set, plus optionally
+   * `$unset`: the names of fields to remove. `delete`: absent.
+   */
   body?: JsonObject;
   /** When the change was made on the device, ISO 8601. Shown, never used to order. */
   clientTime: string;
@@ -131,10 +136,19 @@ export const LIMITS = {
 /** Lowercase, dot-separated words: `file`, `file.item`. */
 export const COLLECTION_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 
+/**
+ * The key of a patch body that lists fields to remove:
+ * `{ "kurus": 500, "$unset": ["not"] }` sets `kurus` and removes `not`.
+ * Reserved: a record cannot have a field of this name.
+ */
+export const UNSET_KEY = "$unset";
+
 /* --- validation ------------------------------------------------------------- */
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 const utf8Length = (s: string): number => new TextEncoder().encode(s).byteLength;
 
@@ -164,8 +178,31 @@ export function validateOp(op: unknown): string | null {
     return null;
   }
   if (!isObject(op.body)) return `${op.kind} needs a body object`;
-  if (op.kind === "patch" && Object.keys(op.body).length === 0) return "patch body is empty";
+  if (op.kind === "put" && has(op.body, UNSET_KEY)) return `${UNSET_KEY} is only for patch`;
+  if (op.kind === "patch") {
+    const unsetReason = validateUnset(op.body);
+    if (unsetReason) return unsetReason;
+    const sets = Object.keys(op.body).filter((k) => k !== UNSET_KEY).length;
+    const unsets = (op.body[UNSET_KEY] as string[] | undefined)?.length ?? 0;
+    if (sets + unsets === 0) return "patch body is empty";
+  }
   if (utf8Length(JSON.stringify(op.body)) > LIMITS.bodyBytes) return "body too large";
+  return null;
+}
+
+/** `$unset`, when present: distinct non-empty field names, none also set by the same patch. */
+function validateUnset(body: Record<string, unknown>): string | null {
+  if (!has(body, UNSET_KEY)) return null;
+  const list = body[UNSET_KEY];
+  if (!Array.isArray(list)) return `${UNSET_KEY} must be an array of field names`;
+  const seen = new Set<string>();
+  for (const name of list) {
+    if (typeof name !== "string" || name.length === 0) return `${UNSET_KEY} must hold non-empty strings`;
+    if (name === UNSET_KEY) return `${UNSET_KEY} cannot name itself`;
+    if (seen.has(name)) return `${UNSET_KEY} repeats ${name}`;
+    if (has(body, name)) return `${name} is both set and unset`;
+    seen.add(name);
+  }
   return null;
 }
 
@@ -206,6 +243,16 @@ export function applyOp(current: RecordState | null, op: Op): RecordState {
     case "patch":
       // Delete wins over a patch made without seeing it.
       if (current?.deleted) return current;
-      return { ...base, deleted: false, body: { ...(current?.body ?? {}), ...op.body! } };
+      return { ...base, deleted: false, body: patched(current?.body ?? {}, op.body!) };
   }
+}
+
+/** `body` with a patch's fields set and its `$unset` fields removed. A new object. */
+function patched(body: JsonObject, patch: JsonObject): JsonObject {
+  // Spread and fromEntries define own properties: a field named `__proto__`
+  // stays a field instead of reaching the prototype.
+  const out: JsonObject = { ...body, ...Object.fromEntries(Object.entries(patch).filter(([k]) => k !== UNSET_KEY)) };
+  const unset = patch[UNSET_KEY];
+  if (Array.isArray(unset)) for (const name of unset) delete out[name as string];
+  return out;
 }

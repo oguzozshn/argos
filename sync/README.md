@@ -24,6 +24,10 @@ araclar/sync-server-test.mts
   fields (`patch`) or deletes it (`delete`).
 - **Later `seq` wins.** Two devices patching different fields of one record
   both keep their change; patching the same field, the later push wins.
+- **Removing a field is explicit.** A patch body may carry
+  `"$unset": ["field", …]`; those fields are removed. `null` is an ordinary
+  value and never removes anything. `$unset` is reserved: no record may have
+  a field of that name.
 - **Delete wins over patch.** A `patch` on a deleted record is ignored; only a
   `put` brings it back.
 - Clients apply pulled operations with the same `applyOp` the server uses, so
@@ -62,7 +66,8 @@ Errors are `{ "error": code, "message": text }`:
     "clientTime": "2026-12-17T10:00:00.000Z" },
   { "opId": "9a0e…", "collection": "file.item",
     "recordId": "harcama/2026-12.json#islemler#h-m4x9-ab12c",
-    "kind": "patch", "body": { "not": "simit + çay" }, "clientTime": "…" },
+    "kind": "patch", "body": { "not": "simit + çay", "$unset": ["karsiTaraf"] },
+    "clientTime": "…" },
   { "opId": "c3d2…", "collection": "file",
     "recordId": "W38.json", "kind": "delete", "clientTime": "…" }
 ] }
@@ -77,6 +82,8 @@ Errors are `{ "error": code, "message": text }`:
   harmless: it is not stored twice and comes back with `duplicate: true` and
   its first `seq`. **So a client retries a push whose answer it never got,
   with the same opIds.**
+- `$unset` (patch only): distinct, non-empty field names, none of them also
+  set by the same patch. A patch must set or unset at least one field.
 - Limits: 500 ops per push, 1 MB per request, 256 KB per op body, collection
   ≤ 64 characters matching `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`, recordId
   and opId ≤ 128 characters without control characters.
