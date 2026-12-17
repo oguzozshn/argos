@@ -37,6 +37,7 @@ import {
   type FetchLike,
   type FetchResponse,
   type FileStore,
+  type MassDeleteGuard,
   type SyncConfig,
 } from "../src/ortak/sync-client.ts";
 import { createJsonStateStore, createNodeFileStore } from "../src/main/sync-store.ts";
@@ -91,7 +92,7 @@ interface ServerHarness {
   fetch: FetchLike;
   counts: { whoami: number; push: number; pull: number; state: number };
   /** Optional interceptor called before/after handling a request for fault injection. */
-  hook: ((method: string, path: string, after?: () => FetchResponse) => FetchResponse | Promise<FetchResponse> | null) | null;
+  hook: ((method: string, path: string, after?: () => FetchResponse, bodyText?: string) => FetchResponse | Promise<FetchResponse> | null) | null;
   nowMs: number;
 }
 
@@ -171,7 +172,7 @@ function createServerHarness(): ServerHarness {
       };
 
       if (harness.hook) {
-        const intercepted = await harness.hook(method, url.pathname, handle);
+        const intercepted = await harness.hook(method, url.pathname, handle, init?.body);
         if (intercepted) return intercepted;
       }
       return handle();
@@ -210,27 +211,43 @@ interface Device {
   statePath: string;
   config: SyncConfig;
   client: SyncClient;
-  recreate: (opts?: { fetch?: FetchLike; fileStore?: FileStore; pageLimit?: number }) => SyncClient;
+  recreate: (opts?: {
+    fetch?: FetchLike;
+    fileStore?: FileStore;
+    pageLimit?: number;
+    getRootId?: () => string;
+    massDeleteGuard?: MassDeleteGuard;
+  }) => SyncClient;
 }
 
 function createDevice(
   name: string,
   config: SyncConfig,
   server: ServerHarness,
-  opts: { pageLimit?: number } = {},
+  opts: { pageLimit?: number; getRootId?: () => string; massDeleteGuard?: MassDeleteGuard } = {},
 ): Device {
   const root = mkdtempSync(join(tmpdir(), `argos-sync-${name}-`));
   const dataDir = join(root, "data");
   const statePath = join(root, "userData", "sync-state.json");
   mkdirSync(dataDir, { recursive: true });
 
-  const make = (over: { fetch?: FetchLike; fileStore?: FileStore; pageLimit?: number } = {}) =>
+  const make = (
+    over: {
+      fetch?: FetchLike;
+      fileStore?: FileStore;
+      pageLimit?: number;
+      getRootId?: () => string;
+      massDeleteGuard?: MassDeleteGuard;
+    } = {},
+  ) =>
     new SyncClient({
       files: over.fileStore ?? createNodeFileStore(dataDir),
       state: createJsonStateStore(statePath),
       fetch: over.fetch ?? server.fetch,
       now: () => server.nowMs,
       newId: () => randomUUID(),
+      getRootId: over.getRootId ?? opts.getRootId ?? (() => dataDir),
+      massDeleteGuard: over.massDeleteGuard ?? opts.massDeleteGuard,
       pageLimit: over.pageLimit ?? opts.pageLimit,
     });
 
@@ -489,6 +506,30 @@ try {
     );
     check("edge files round-trip deep-equal", deepEqual(filesFromRecords(edgeRecords), edgeFiles));
 
+    // Orphaned file.item appended when another device turned a split array inline.
+    const orphanFiles = filesFromRecords([
+      {
+        collection: "file",
+        recordId: "W50.json",
+        body: { seanslar: [{ id: "s-1", tip: "pomodoro" }, { tip: "no-id" }] },
+      },
+      {
+        collection: "file.item",
+        recordId: "W50.json#seanslar#s-2",
+        body: { id: "s-2", tip: "kronometre" },
+      },
+    ]);
+    check(
+      "orphaned file.item appended when split array became inline",
+      deepEqual(orphanFiles["W50.json"], {
+        seanslar: [
+          { id: "s-1", tip: "pomodoro" },
+          { tip: "no-id" },
+          { id: "s-2", tip: "kronometre" },
+        ],
+      }),
+    );
+
     // Path exclusions.
     check("synced path accepted", isSyncedPath("harcama/2026-12.json") && isSyncedPath("W50.json"));
     check("sync/ folder excluded", !isSyncedPath("sync/todoist.json") && !isSyncedPath("sync/sub/a.json"));
@@ -582,17 +623,31 @@ try {
       pcSame.islemler[0]!.not === "Phone note" && deepEqual(pcSame, phoneSame),
     );
 
-    // Field removal sends null and converges cleanly.
-    delete pcSame.islemler[0]!.eklendi;
+    // Field removal sends $unset (NOT null) and stays absent on both devices.
     pcSame.islemler[0]!.not = "before-remove";
-    writeJson(pc.dataDir, "harcama/2026-12.json", pcSame);
-    await pc.client.sync(pc.config);
-    delete pcSame.islemler[0]!.not;
+    pcSame.islemler[0]!.ekstreIzi = "fp-1";
     writeJson(pc.dataDir, "harcama/2026-12.json", pcSame);
     await pc.client.sync(pc.config);
     await phone.client.sync(phone.config);
-    const phoneRemoved = readJson<{ ay: string; islemler: Record<string, JsonValue>[] }>(phone.dataDir, "harcama/2026-12.json");
-    check("removed field sent as null and converges", phoneRemoved.islemler[0]!.not === null);
+
+    delete pcSame.islemler[0]!.not;
+    pcSame.islemler[0]!.ekstreIzi = null;
+    writeJson(pc.dataDir, "harcama/2026-12.json", pcSame);
+    const pcUnsetRes = await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+    const pcAfterUnset = readJson<{ ay: string; islemler: Record<string, JsonValue>[] }>(pc.dataDir, "harcama/2026-12.json");
+    const phoneAfterUnset = readJson<{ ay: string; islemler: Record<string, JsonValue>[] }>(phone.dataDir, "harcama/2026-12.json");
+    check(
+      "removed field stays absent on both devices (no rewrite on PC)",
+      !("not" in pcAfterUnset.islemler[0]!) &&
+        !("not" in phoneAfterUnset.islemler[0]!) &&
+        pcUnsetRes.written.length === 0,
+      JSON.stringify(phoneAfterUnset.islemler[0]),
+    );
+    check(
+      "explicit null value stays null on both devices",
+      pcAfterUnset.islemler[0]!.ekstreIzi === null && phoneAfterUnset.islemler[0]!.ekstreIzi === null,
+    );
   }
 
   /* ------------------------------------------------------------------------ */
@@ -1114,6 +1169,229 @@ try {
         backoffDelayMs(3) === 120_000 &&
         backoffDelayMs(6) === 600_000 &&
         backoffDelayMs(20) === 600_000,
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  console.log("\ndata folder change guard");
+  {
+    const server = createServerHarness();
+    const pc = track(createDevice("pc-root", PC_CONFIG, server));
+    const phone = track(createDevice("phone-root", PHONE_CONFIG, server));
+
+    writeJson(pc.dataDir, "kurallar.json", { alanlar: ["Tez"] });
+    writeJson(pc.dataDir, "W50.json", { hafta: 50, yil: 2026, baslik: "ok", gunler: [], slotlar: [] });
+    await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+
+    // Simulate dataDir() suddenly resolving to a different (empty) folder.
+    const otherDir = mkdtempSync(join(tmpdir(), "argos-sync-other-"));
+    tempDirs.push(otherDir);
+    const pushesBefore = server.counts.push;
+    pc.recreate({
+      fileStore: createNodeFileStore(otherDir),
+      getRootId: () => otherDir,
+    });
+
+    let err: unknown = null;
+    try {
+      await pc.client.sync(pc.config);
+    } catch (e) {
+      err = e;
+    }
+    check(
+      "changed data folder halts with root_changed without pushing deletes",
+      err instanceof SyncError &&
+        err.code === "root_changed" &&
+        !err.retryable &&
+        server.counts.push === pushesBefore &&
+        pc.client.getPendingCount() === 0,
+    );
+    await phone.client.sync(phone.config);
+    check(
+      "phone still has all files untouched",
+      existsSync(join(phone.dataDir, "kurallar.json")) && existsSync(join(phone.dataDir, "W50.json")),
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  console.log("\nmass deletion guard");
+  {
+    const server = createServerHarness();
+    const pc = track(createDevice("pc-mass", PC_CONFIG, server));
+    const phone = track(createDevice("phone-mass", PHONE_CONFIG, server));
+
+    for (let i = 0; i < 10; i++) {
+      writeJson(pc.dataDir, `f${i}.json`, { i });
+    }
+    await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+
+    // Deleting 4 of 10 files (40% > 25%) must be blocked before touching outbox.
+    for (let i = 0; i < 4; i++) rmSync(join(pc.dataDir, `f${i}.json`));
+    const pushesBefore = server.counts.push;
+    let ratioErr: unknown = null;
+    try {
+      await pc.client.sync(pc.config);
+    } catch (e) {
+      ratioErr = e;
+    }
+    check(
+      "ratio guard blocks deleting >25% of files and keeps outbox empty",
+      ratioErr instanceof SyncError &&
+        ratioErr.code === "mass_delete_blocked" &&
+        server.counts.push === pushesBefore &&
+        pc.client.getPendingCount() === 0,
+    );
+
+    // Restore 2 of the 4 deleted files -> deleting 2 of 10 (20%) is allowed.
+    writeJson(pc.dataDir, "f2.json", { i: 2 });
+    writeJson(pc.dataDir, "f3.json", { i: 3 });
+    const okRes = await pc.client.sync(pc.config);
+    check("deleting 20% of files succeeds normally", okRes.pushed === 2);
+
+    // Count guard (override maxFiles=3, maxRatio=0.9 to test absolute count limit).
+    pc.recreate({ massDeleteGuard: { maxFiles: 3, maxRatio: 0.9, minDeletedFiles: 3 } });
+    for (let i = 4; i < 8; i++) rmSync(join(pc.dataDir, `f${i}.json`)); // 4 > 3
+    let countErr: unknown = null;
+    try {
+      await pc.client.sync(pc.config);
+    } catch (e) {
+      countErr = e;
+    }
+    check(
+      "count guard blocks deleting > maxFiles even under ratio",
+      countErr instanceof SyncError && countErr.code === "mass_delete_blocked" && pc.client.getPendingCount() === 0,
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  console.log("\npre-outbox validateOp and 4xx push quarantine");
+  {
+    const server = createServerHarness();
+    const pc = track(createDevice("pc-val", PC_CONFIG, server));
+    const phone = track(createDevice("phone-val", PHONE_CONFIG, server));
+
+    // Seed with one valid file and one oversized file (>256 KB body, fails validateOp).
+    writeJson(pc.dataDir, "kurallar.json", { alanlar: ["Tez"] });
+    writeJson(pc.dataDir, "huge.json", { blob: "x".repeat(270_000) });
+
+    const r1 = await pc.client.sync(pc.config);
+    check(
+      "oversized file is skipped by validateOp while valid files seed",
+      r1.skipped.length === 1 &&
+        r1.skipped[0]!.path === "huge.json" &&
+        r1.pushed === 1 &&
+        r1.pendingOutbox === 0,
+      JSON.stringify(r1.skipped),
+    );
+    await phone.client.sync(phone.config);
+    check(
+      "phone receives valid file and not oversized file",
+      existsSync(join(phone.dataDir, "kurallar.json")) && !existsSync(join(phone.dataDir, "huge.json")),
+    );
+
+    // Phone edits kurallar.json while huge.json is still oversized on PC -> PC still syncs kurallar.json.
+    writeJson(phone.dataDir, "kurallar.json", { alanlar: ["Tez", "Spor"] });
+    await phone.client.sync(phone.config);
+    const r2 = await pc.client.sync(pc.config);
+    check(
+      "PC still pulls remote changes while oversized file stays skipped",
+      r2.skipped.some((s) => s.path === "huge.json") &&
+        deepEqual(readJson(pc.dataDir, "kurallar.json"), { alanlar: ["Tez", "Spor"] }),
+    );
+
+    // Shrink huge.json below 256 KB -> syncs cleanly now.
+    writeJson(pc.dataDir, "huge.json", { blob: "small" });
+    const r3 = await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+    check(
+      "repaired oversized file syncs on next cycle",
+      r3.skipped.length === 0 && deepEqual(readJson(phone.dataDir, "huge.json"), { blob: "small" }),
+    );
+
+    // Simulate a server-side 400 on one op inside a multi-op push batch:
+    // bad.json op is quarantined, good.json still pushes, remote.json still pulls!
+    writeJson(phone.dataDir, "remote.json", { from: "phone" });
+    await phone.client.sync(phone.config);
+    writeJson(pc.dataDir, "bad.json", { x: 1 });
+    writeJson(pc.dataDir, "good.json", { y: 2 });
+
+    server.hook = (method, path, _after, bodyText) => {
+      if (method === "POST" && path === "/v1/push" && bodyText?.includes("bad.json")) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: "bad_request", message: "simulated rejection" }),
+        };
+      }
+      return null;
+    };
+
+    const r4 = await pc.client.sync(pc.config);
+    server.hook = null;
+    check(
+      "400 rejects only the bad op, pushes valid ops, and pulls remote changes",
+      r4.rejected.length === 1 &&
+        r4.rejected[0]!.path === "bad.json" &&
+        r4.pushed === 1 &&
+        r4.pendingOutbox === 0 &&
+        deepEqual(readJson(pc.dataDir, "remote.json"), { from: "phone" }),
+      JSON.stringify({ rejected: r4.rejected, pushed: r4.pushed, pending: r4.pendingOutbox }),
+    );
+    await phone.client.sync(phone.config);
+    check(
+      "good.json reached phone and bad.json did not stall sync",
+      deepEqual(readJson(phone.dataDir, "good.json"), { y: 2 }) && !existsSync(join(phone.dataDir, "bad.json")),
+    );
+  }
+
+  /* ------------------------------------------------------------------------ */
+  console.log("\ncorrupt file skipped without stalling other files");
+  {
+    const server = createServerHarness();
+    const pc = track(createDevice("pc-corrupt", PC_CONFIG, server));
+    const phone = track(createDevice("phone-corrupt", PHONE_CONFIG, server));
+
+    writeJson(pc.dataDir, "kurallar.json", { alanlar: ["Tez"] });
+    writeJson(pc.dataDir, "bozuk.json", { ok: true, v: 1 });
+    await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+
+    // Corrupt bozuk.json on PC, edit kurallar.json on PC, and edit bozuk.json + add hatirla.json on phone.
+    writeFileSync(join(pc.dataDir, "bozuk.json"), "{not valid json", "utf8");
+    writeJson(pc.dataDir, "kurallar.json", { alanlar: ["Tez", "Müzik"] });
+    writeJson(phone.dataDir, "bozuk.json", { ok: true, v: 2 });
+    writeJson(phone.dataDir, "hatirla.json", { maddeler: [{ id: "m1", metin: "selam" }] });
+    await phone.client.sync(phone.config);
+
+    const r1 = await pc.client.sync(pc.config);
+    check(
+      "corrupt file is skipped while other files push and pull",
+      r1.skipped.length === 1 &&
+        r1.skipped[0]!.path === "bozuk.json" &&
+        deepEqual(readJson(pc.dataDir, "hatirla.json"), { maddeler: [{ id: "m1", metin: "selam" }] }) &&
+        readFileSync(join(pc.dataDir, "bozuk.json"), "utf8") === "{not valid json",
+    );
+
+    // Server must NOT have deleted bozuk.json!
+    await phone.client.sync(phone.config);
+    check(
+      "corrupt file was NOT deleted on server and phone got kurallar.json",
+      deepEqual(readJson(phone.dataDir, "bozuk.json"), { ok: true, v: 2 }) &&
+        deepEqual(readJson(phone.dataDir, "kurallar.json"), { alanlar: ["Tez", "Müzik"] }),
+    );
+
+    // Once user repairs bozuk.json on PC, it resumes syncing cleanly.
+    writeJson(pc.dataDir, "bozuk.json", { ok: true, v: 1, fixed: true });
+    const r2 = await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+    check(
+      "repaired file resumes syncing cleanly without losing remote v:2",
+      r2.skipped.length === 0 &&
+        deepEqual(readJson(pc.dataDir, "bozuk.json"), { ok: true, v: 2, fixed: true }) &&
+        deepEqual(readJson(phone.dataDir, "bozuk.json"), { ok: true, v: 2, fixed: true }),
+      JSON.stringify(readJson(pc.dataDir, "bozuk.json")),
     );
   }
 } finally {
