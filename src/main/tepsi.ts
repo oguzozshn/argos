@@ -31,6 +31,8 @@ export interface TepsiSyncDurumu {
   sonBasarili: Date | null;
   bekleyen: number;
   hata?: string | null;
+  uyari?: string | null;
+  durdu?: boolean;
 }
 let syncDurumu: TepsiSyncDurumu | null = null;
 /** Günlük yedeğin son hâli; henüz denenmediyse null. */
@@ -137,15 +139,19 @@ function syncSatiri(): MenuItemConstructorOptions[] {
     : null;
   const bekleyen = syncDurumu.bekleyen > 0 ? `${syncDurumu.bekleyen} bekliyor` : null;
   let label: string;
-  if (syncDurumu.hata) {
+  if (syncDurumu.durdu) {
+    label = `Eşitleme durduruldu — ${syncDurumu.hata ?? "güvenlik koruması"}`;
+  } else if (syncDurumu.hata) {
     const detay = [saat ? `son ${saat}` : null, bekleyen].filter(Boolean).join(" · ");
     label = detay
       ? `Eşitleme: hata (${detay}) — ${syncDurumu.hata}`
       : `Eşitleme: hata — ${syncDurumu.hata}`;
   } else if (saat) {
-    label = bekleyen ? `Eşitleme: son ${saat} · ${bekleyen}` : `Eşitleme: son ${saat}`;
+    const ek = [bekleyen, syncDurumu.uyari].filter(Boolean).join(" · ");
+    label = ek ? `Eşitleme: son ${saat} · ${ek}` : `Eşitleme: son ${saat}`;
   } else {
-    label = bekleyen ? `Eşitleme: ${bekleyen}` : "Eşitleme: bekliyor";
+    const ek = [bekleyen, syncDurumu.uyari].filter(Boolean).join(" · ");
+    label = ek ? `Eşitleme: ${ek}` : "Eşitleme: bekliyor";
   }
   return [{ label, enabled: false }];
 }

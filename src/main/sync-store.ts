@@ -1,5 +1,5 @@
 // Explicit .ts extensions: this file also runs under plain Node (araclar/sync-client-test.mts).
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { JsonValue } from "../ortak/sync-protocol.ts";
 import { isSyncedPath } from "../ortak/sync-mapping.ts";
@@ -11,7 +11,7 @@ import type {
   StateStore,
   SyncState,
 } from "../ortak/sync-client.ts";
-import { jsonCoz, oku, sil, tamYol, yaz, yenidenAdlandir } from "./veri-cekirdek.ts";
+import { jsonCoz, oku, silKosullu, yaz, yenidenAdlandir } from "./veri-cekirdek.ts";
 
 /**
  * Node/desktop implementations of `FileStore` (over `veri-cekirdek.ts`) and
@@ -86,23 +86,13 @@ export function createNodeFileStore(
     },
 
     async delete(path: string, expectedVersion: string): Promise<FileDeleteResult> {
-      const rootDir = getRoot();
-      const fullPath = tamYol(rootDir, path);
       try {
-        const current = (await stat(fullPath)).mtimeMs;
-        if (String(current) !== expectedVersion) {
-          return { ok: false, conflict: true };
-        }
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-          hooks?.onWrite?.(path, null);
-          return { ok: true };
-        }
-        return { ok: false, conflict: false, error: e instanceof Error ? e.message : String(e) };
-      }
-
-      try {
-        await sil(rootDir, path);
+        // The mtime check runs inside `veri-cekirdek`'s per-file write queue so
+        // Argos's own writers cannot race with it. An external process (e.g.
+        // app.py) could still write in the tiny window between stat and rm,
+        // which `sil` mitigates by always saving a `.bak` copy first.
+        const res = await silKosullu(getRoot(), path, Number(expectedVersion));
+        if (!res.ok) return { ok: false, conflict: true };
         hooks?.onWrite?.(path, null);
         return { ok: true };
       } catch (e) {

@@ -204,6 +204,39 @@ export async function sil(kokDizin: string, gorece: string): Promise<{ ok: boole
   return bu;
 }
 
+/**
+ * Deletes a file only if its current mtime matches `beklenenMtime`, serialized
+ * on the same per-file queue as `yaz` and `sil`. Keeps a `.bak` backup.
+ */
+export async function silKosullu(
+  kokDizin: string,
+  gorece: string,
+  beklenenMtime: number,
+): Promise<{ ok: true } | { ok: false; sebep: "cakisma" }> {
+  const f = tamYol(kokDizin, gorece);
+  const bu = (yazmaSirasi.get(f) ?? Promise.resolve()).then(async () => {
+    let mevcutMtime: number;
+    try {
+      mevcutMtime = (await stat(f)).mtimeMs;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { ok: true as const };
+      throw e;
+    }
+    if (mevcutMtime !== beklenenMtime) return { ok: false as const, sebep: "cakisma" as const };
+    await silSirali(f);
+    return { ok: true as const };
+  });
+  const kuyruk = bu.then(
+    () => undefined,
+    () => undefined,
+  );
+  yazmaSirasi.set(f, kuyruk);
+  void kuyruk.then(() => {
+    if (yazmaSirasi.get(f) === kuyruk) yazmaSirasi.delete(f);
+  });
+  return bu;
+}
+
 async function silSirali(f: string): Promise<{ ok: boolean }> {
   try {
     await writeFile(f + ".bak", await readFile(f, "utf8"), "utf8");

@@ -3,9 +3,11 @@ import {
   LIMITS,
   SYNC_PROTOCOL_VERSION,
   applyOp,
+  validateOp,
   type ErrorResponse,
   type JsonValue,
   type OpInput,
+  type OpKind,
   type PullResponse,
   type PushResponse,
   type RecordState,
@@ -13,6 +15,7 @@ import {
   type SyncErrorCode,
 } from "./sync-protocol.ts";
 import {
+  FILE_COLLECTION,
   cloneJson,
   deepEqual,
   diffRecords,
@@ -72,6 +75,8 @@ export interface SyncState {
   version: 1;
   /** True once initial seed or state bootstrap has completed. */
   initialized: boolean;
+  /** Resolved data-folder identifier this state belongs to; a mismatch halts sync. */
+  dataRoot?: string;
   /** Records as last read from or written to disk (what the disk is believed to hold). */
   base: Record<string, MappedRecord>;
   /** Records as materialized from pulled ops / state bootstrap, each with its seq. */
@@ -114,6 +119,18 @@ export interface FetchResponse {
 
 export type FetchLike = (input: string, init?: FetchInit) => Promise<FetchResponse>;
 
+export interface MassDeleteGuard {
+  /** Block when more than this fraction of known files disappear in one cycle (default 0.25). */
+  maxRatio?: number;
+  /** Block when more than this many files disappear in one cycle (default 50). */
+  maxFiles?: number;
+  /**
+   * Minimum deleted files before `maxRatio` applies (default 3), so legitimately
+   * deleting 1–2 files from a tiny folder does not false-positive.
+   */
+  minDeletedFiles?: number;
+}
+
 export interface SyncClientDeps {
   files: FileStore;
   state: StateStore;
@@ -122,10 +139,32 @@ export interface SyncClientDeps {
   now: () => number;
   /** Returns a fresh unique opId (UUID). */
   newId: () => string;
+  /**
+   * Returns the resolved identifier of the current data folder (e.g. `dataDir()`
+   * on desktop). Persisted in `SyncState.dataRoot`; if it changes, sync halts
+   * instead of diffing a different folder against `base`.
+   */
+  getRootId?: () => string;
+  /** Guard thresholds against accidental mass deletions. */
+  massDeleteGuard?: MassDeleteGuard;
   /** HTTP request timeout in milliseconds (default 30 000). */
   timeoutMs?: number;
   /** Page size for `/v1/pull` and `/v1/state` (default protocol defaults; smaller in tests). */
   pageLimit?: number;
+}
+
+export interface SkippedFile {
+  path: string;
+  reason: string;
+}
+
+export interface RejectedOp {
+  opId: string;
+  collection: string;
+  recordId: string;
+  path: string | null;
+  kind: OpKind;
+  reason: string;
 }
 
 export interface SyncCycleResult {
@@ -137,13 +176,25 @@ export interface SyncCycleResult {
   written: string[];
   deleted: string[];
   conflicts: string[];
+  /** Files skipped this cycle (read/parse error or `validateOp` refusal). */
+  skipped: SkippedFile[];
+  /** Single ops rejected with 400/413 by the server and quarantined out of the outbox. */
+  rejected: RejectedOp[];
   pendingOutbox: number;
   cursor: number;
 }
 
+export type SyncClientErrorCode =
+  | SyncErrorCode
+  | "network"
+  | "invalid_response"
+  | "protocol_mismatch"
+  | "root_changed"
+  | "mass_delete_blocked";
+
 export class SyncError extends Error {
   readonly status: number | null;
-  readonly code: SyncErrorCode | "network" | "invalid_response" | "protocol_mismatch";
+  readonly code: SyncClientErrorCode;
   /** True for network failures and 5xx responses, where exponential back-off applies. */
   readonly retryable: boolean;
 
@@ -151,7 +202,7 @@ export class SyncError extends Error {
     message: string,
     opts: {
       status: number | null;
-      code: SyncErrorCode | "network" | "invalid_response" | "protocol_mismatch";
+      code: SyncClientErrorCode;
       retryable: boolean;
     },
   ) {
@@ -164,6 +215,10 @@ export class SyncError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_DELETE_RATIO = 0.25;
+const DEFAULT_MAX_DELETE_FILES = 50;
+const DEFAULT_MIN_DELETED_FILES = 3;
+
 const textEncoder = new TextEncoder();
 const utf8Bytes = (s: string): number => textEncoder.encode(s).byteLength;
 
@@ -212,6 +267,47 @@ function cloneBase(records: Record<string, MappedRecord>): Record<string, Mapped
   return out;
 }
 
+/** Returns a view of `records` excluding any record belonging to a path in `skipped`. */
+function excludeSkipped(
+  records: Record<string, MappedRecord>,
+  skipped: Map<string, string>,
+): Record<string, MappedRecord> {
+  if (skipped.size === 0) return records;
+  const out: Record<string, MappedRecord> = {};
+  for (const [k, rec] of Object.entries(records)) {
+    const p = recordFilePath(rec.collection, rec.recordId);
+    if (p !== null && skipped.has(p)) continue;
+    out[k] = rec;
+  }
+  return out;
+}
+
+/**
+ * Builds the next `base` after Step 2: uses `diskRecords` for active files,
+ * while preserving the existing `base` records of any file skipped this cycle.
+ */
+function mergeBaseKeepingSkipped(
+  prevBase: Record<string, MappedRecord>,
+  diskRecords: Record<string, MappedRecord>,
+  skipped: Map<string, string>,
+): Record<string, MappedRecord> {
+  const next: Record<string, MappedRecord> = {};
+  for (const [k, rec] of Object.entries(diskRecords)) {
+    const p = recordFilePath(rec.collection, rec.recordId);
+    if (p !== null && skipped.has(p)) continue;
+    next[k] = { collection: rec.collection, recordId: rec.recordId, body: cloneJson(rec.body) };
+  }
+  if (skipped.size > 0) {
+    for (const [k, rec] of Object.entries(prevBase)) {
+      const p = recordFilePath(rec.collection, rec.recordId);
+      if (p !== null && skipped.has(p)) {
+        next[k] = { collection: rec.collection, recordId: rec.recordId, body: cloneJson(rec.body) };
+      }
+    }
+  }
+  return next;
+}
+
 /** Replaces all records belonging to `filePath` inside `base` with `nextFileRecords`. */
 function replaceFileInBase(
   base: Record<string, MappedRecord>,
@@ -235,6 +331,32 @@ function removeFileFromBase(base: Record<string, MappedRecord>, filePath: string
       delete base[k];
     }
   }
+}
+
+/**
+ * Validates every captured op with `validateOp`. Any file with at least one
+ * invalid op is added to `skipped` and ALL of that file's captured ops are
+ * dropped so partial records for a broken file never enter the outbox.
+ */
+function filterValidOps(ops: OpInput[], skipped: Map<string, string>): OpInput[] {
+  const invalidPaths = new Set<string>();
+  const kept: OpInput[] = [];
+
+  for (const op of ops) {
+    const reason = validateOp(op);
+    if (reason !== null) {
+      const p = recordFilePath(op.collection, op.recordId) ?? op.recordId;
+      if (!skipped.has(p)) skipped.set(p, reason);
+      invalidPaths.add(p);
+    }
+  }
+
+  for (const op of ops) {
+    const p = recordFilePath(op.collection, op.recordId) ?? op.recordId;
+    if (invalidPaths.has(p) || skipped.has(p)) continue;
+    kept.push(op);
+  }
+  return kept;
 }
 
 /**
@@ -289,6 +411,34 @@ export class SyncClient {
     await this.deps.state.save(state);
   }
 
+  private checkMassDeletion(base: Record<string, MappedRecord>, ops: OpInput[]): void {
+    const maxRatio = this.deps.massDeleteGuard?.maxRatio ?? DEFAULT_MAX_DELETE_RATIO;
+    const maxFiles = this.deps.massDeleteGuard?.maxFiles ?? DEFAULT_MAX_DELETE_FILES;
+    const minDeleted = this.deps.massDeleteGuard?.minDeletedFiles ?? DEFAULT_MIN_DELETED_FILES;
+
+    let baseFiles = 0;
+    for (const rec of Object.values(base)) {
+      if (rec.collection === FILE_COLLECTION) baseFiles++;
+    }
+    if (baseFiles === 0) return;
+
+    let deletedFiles = 0;
+    for (const op of ops) {
+      if (op.collection === FILE_COLLECTION && op.kind === "delete") deletedFiles++;
+    }
+    if (deletedFiles === 0) return;
+
+    const overCount = deletedFiles > maxFiles;
+    const overRatio = deletedFiles >= minDeleted && deletedFiles / baseFiles > maxRatio;
+    if (overCount || overRatio) {
+      const pct = Math.round((deletedFiles / baseFiles) * 100);
+      throw new SyncError(
+        `Blocked mass deletion: ${deletedFiles} of ${baseFiles} files (${pct}%) disappeared in one cycle`,
+        { status: null, code: "mass_delete_blocked", retryable: false },
+      );
+    }
+  }
+
   private async requestJson<T>(
     config: SyncConfig,
     path: string,
@@ -336,7 +486,7 @@ export class SyncClient {
       } catch {
         // Non-JSON error body (e.g. Cloudflare 502 HTML page).
       }
-      const code: SyncErrorCode | "invalid_response" =
+      const code: SyncClientErrorCode =
         parsed && typeof parsed.error === "string"
           ? (parsed.error as SyncErrorCode)
           : res.status === 410
@@ -365,8 +515,12 @@ export class SyncClient {
     }
   }
 
-  /** Step 1: read every synced file and remember each file's version token. */
-  private async readDisk(): Promise<{
+  /**
+   * Step 1: read every synced file and remember each file's version token.
+   * A corrupt or unreadable file is recorded in `skipped` instead of aborting
+   * the whole cycle; `list()` errors (e.g. missing data folder) still abort.
+   */
+  private async readDisk(skipped: Map<string, string>): Promise<{
     diskFiles: Record<string, JsonValue>;
     versions: Map<string, string>;
     diskRecords: Record<string, MappedRecord>;
@@ -377,7 +531,14 @@ export class SyncClient {
     const versions = new Map<string, string>();
 
     for (const p of paths) {
-      const read = await this.deps.files.read(p);
+      let read: FileReadResult | null;
+      try {
+        read = await this.deps.files.read(p);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        skipped.set(p, `read error: ${msg}`);
+        continue;
+      }
       if (read === null) continue;
       diskFiles[p] = read.content;
       versions.set(p, read.version);
@@ -415,32 +576,71 @@ export class SyncClient {
     return { server, cursor: firstHead ?? 0 };
   }
 
-  /** Step 3: push outbox in batches, removing ops only after a push answers them. */
-  private async pushOutbox(config: SyncConfig, state: SyncState): Promise<number> {
+  /**
+   * Step 3: push outbox in batches, removing ops only after a push answers them.
+   *
+   * If the server rejects a batch with 400 or 413 despite local `validateOp`,
+   * a multi-op batch is bisected so valid ops still go through, and a single
+   * offending op is quarantined out of the outbox and reported in `rejected` so
+   * it cannot stall sync permanently. Auth/endpoint errors (401/404) and
+   * transient errors (5xx/network) keep the outbox untouched and throw.
+   */
+  private async pushOutbox(
+    config: SyncConfig,
+    state: SyncState,
+  ): Promise<{ pushed: number; rejected: RejectedOp[] }> {
     let pushed = 0;
+    const rejected: RejectedOp[] = [];
+    let maxOps: number = LIMITS.opsPerPush;
+
     while (state.outbox.length > 0) {
-      const batch = nextPushBatch(state.outbox);
-      const res = await this.requestJson<PushResponse>(config, "/v1/push", "POST", { ops: batch });
-      if (!Array.isArray(res.results) || res.results.length !== batch.length) {
-        throw new SyncError("Unexpected push response shape", {
-          status: 200,
-          code: "invalid_response",
-          retryable: false,
+      const batch = nextPushBatch(state.outbox, maxOps);
+      try {
+        const res = await this.requestJson<PushResponse>(config, "/v1/push", "POST", { ops: batch });
+        if (!Array.isArray(res.results) || res.results.length !== batch.length) {
+          throw new SyncError("Unexpected push response shape", {
+            status: 200,
+            code: "invalid_response",
+            retryable: false,
+          });
+        }
+        const acked = new Set(res.results.map((r) => r.opId));
+        if (!batch.every((op) => acked.has(op.opId))) {
+          throw new SyncError("Push response opIds did not match request", {
+            status: 200,
+            code: "invalid_response",
+            retryable: false,
+          });
+        }
+        state.outbox = state.outbox.filter((op) => !acked.has(op.opId));
+        pushed += batch.length;
+        maxOps = LIMITS.opsPerPush;
+        await this.saveState(state);
+      } catch (e) {
+        const isOpRejection = e instanceof SyncError && (e.status === 400 || e.status === 413);
+        if (!isOpRejection) throw e;
+
+        if (batch.length > 1) {
+          maxOps = Math.max(1, Math.floor(batch.length / 2));
+          continue;
+        }
+
+        // Single op rejected by the server: quarantine it out of the outbox and move on.
+        const bad = batch[0]!;
+        state.outbox = state.outbox.filter((op) => op.opId !== bad.opId);
+        rejected.push({
+          opId: bad.opId,
+          collection: bad.collection,
+          recordId: bad.recordId,
+          path: recordFilePath(bad.collection, bad.recordId),
+          kind: bad.kind,
+          reason: e.message,
         });
+        maxOps = LIMITS.opsPerPush;
+        await this.saveState(state);
       }
-      const acked = new Set(res.results.map((r) => r.opId));
-      if (!batch.every((op) => acked.has(op.opId))) {
-        throw new SyncError("Push response opIds did not match request", {
-          status: 200,
-          code: "invalid_response",
-          retryable: false,
-        });
-      }
-      state.outbox = state.outbox.filter((op) => !acked.has(op.opId));
-      pushed += batch.length;
-      await this.saveState(state);
     }
-    return pushed;
+    return { pushed, rejected };
   }
 
   /**
@@ -499,6 +699,7 @@ export class SyncClient {
     state: SyncState,
     diskFiles: Record<string, JsonValue>,
     versions: Map<string, string>,
+    skipped: Map<string, string>,
   ): Promise<{ written: string[]; deleted: string[]; conflicts: string[] }> {
     const targetRecords = computeTargetRecords(state.server, state.outbox);
     const targetFiles = filesFromRecords(targetRecords);
@@ -514,6 +715,9 @@ export class SyncClient {
     let baseChanged = false;
 
     for (const path of allPaths) {
+      // Never write or delete a file that was skipped (corrupt or failed validation).
+      if (skipped.has(path)) continue;
+
       const hasDisk = Object.prototype.hasOwnProperty.call(diskFiles, path);
       const hasTarget = Object.prototype.hasOwnProperty.call(targetFiles, path);
 
@@ -564,8 +768,23 @@ export class SyncClient {
     const loaded = await this.deps.state.load();
     if (loaded) this.pendingCount = loaded.outbox.length;
 
+    const currentRoot = this.deps.getRootId?.();
+    if (
+      loaded &&
+      loaded.initialized &&
+      currentRoot !== undefined &&
+      loaded.dataRoot !== undefined &&
+      loaded.dataRoot !== currentRoot
+    ) {
+      throw new SyncError(
+        `Data folder changed from "${loaded.dataRoot}" to "${currentRoot}"`,
+        { status: null, code: "root_changed", retryable: false },
+      );
+    }
+
     // Step 1: read every synced file -> D, remembering each file's version token.
-    const { diskFiles, versions, diskRecords } = await this.readDisk();
+    const skipped = new Map<string, string>();
+    const { diskFiles, versions, diskRecords } = await this.readDisk(skipped);
     const clientTime = new Date(this.deps.now()).toISOString();
 
     let state: SyncState;
@@ -574,6 +793,7 @@ export class SyncClient {
     let pushed = 0;
     let pulled = 0;
     let resynced = false;
+    let rejected: RejectedOp[] = [];
 
     if (!loaded || !loaded.initialized) {
       // First run (no state).
@@ -586,9 +806,9 @@ export class SyncClient {
       }
 
       if (whoami.head === 0) {
-        // Seed: push every local record as a put, in batches, then pull normally.
+        // Seed: push every valid local record as a put, in batches, then pull normally.
         bootstrapped = "seed";
-        const seedOps: OpInput[] = Object.keys(diskRecords)
+        const rawSeedOps: OpInput[] = Object.keys(diskRecords)
           .sort(compareCodeUnits)
           .map((k) => {
             const rec = diskRecords[k]!;
@@ -601,18 +821,22 @@ export class SyncClient {
               clientTime,
             };
           });
+        const seedOps = filterValidOps(rawSeedOps, skipped);
         captured = seedOps.length;
         state = {
           version: 1,
           initialized: true,
-          base: cloneBase(diskRecords),
+          ...(currentRoot !== undefined ? { dataRoot: currentRoot } : {}),
+          base: cloneBase(excludeSkipped(diskRecords, skipped)),
           server: {},
           outbox: seedOps,
           cursor: 0,
         };
         await this.saveState(state);
 
-        pushed = await this.pushOutbox(config, state);
+        const pushRes = await this.pushOutbox(config, state);
+        pushed = pushRes.pushed;
+        rejected = pushRes.rejected;
         const pullRes = await this.pullInto(config, state, { persist: true });
         pulled = pullRes.pulled;
         resynced = pullRes.resynced;
@@ -625,7 +849,8 @@ export class SyncClient {
         state = {
           version: 1,
           initialized: false,
-          base: cloneBase(diskRecords),
+          ...(currentRoot !== undefined ? { dataRoot: currentRoot } : {}),
+          base: {},
           server: snap.server,
           outbox: [],
           cursor: snap.cursor,
@@ -634,12 +859,12 @@ export class SyncClient {
         pulled += initialPull.pulled;
         resynced = initialPull.resynced;
 
-        const diskOnlyOps: OpInput[] = [];
+        const rawDiskOnlyOps: OpInput[] = [];
         for (const k of Object.keys(diskRecords).sort(compareCodeUnits)) {
           const remote = state.server[k];
           if (!remote || remote.deleted) {
             const rec = diskRecords[k]!;
-            diskOnlyOps.push({
+            rawDiskOnlyOps.push({
               opId: this.deps.newId(),
               collection: rec.collection,
               recordId: rec.recordId,
@@ -649,13 +874,17 @@ export class SyncClient {
             });
           }
         }
+        const diskOnlyOps = filterValidOps(rawDiskOnlyOps, skipped);
         captured = diskOnlyOps.length;
+        state.base = cloneBase(excludeSkipped(diskRecords, skipped));
         state.outbox = diskOnlyOps;
         state.initialized = true;
         await this.saveState(state);
 
         if (state.outbox.length > 0) {
-          pushed = await this.pushOutbox(config, state);
+          const pushRes = await this.pushOutbox(config, state);
+          pushed = pushRes.pushed;
+          rejected = pushRes.rejected;
           const afterPushPull = await this.pullInto(config, state, { persist: true });
           pulled += afterPushPull.pulled;
           resynced = resynced || afterPushPull.resynced;
@@ -663,19 +892,33 @@ export class SyncClient {
       }
     } else {
       state = loaded;
+      let rootRecorded = false;
+      if (currentRoot !== undefined && state.dataRoot === undefined) {
+        state.dataRoot = currentRoot;
+        rootRecorded = true;
+      }
 
-      // Step 2: Capture diff(base, D) -> ops, append to outbox, persist, set base = D.
+      // Step 2: Capture diff(base, D) -> ops, validate, check mass-delete guard,
+      // append to outbox, persist, and update base for non-skipped files.
       // Never diff against server or T — only against base.
-      const newOps = diffRecords(state.base, diskRecords, this.deps.newId, clientTime);
+      const baseForDiff = excludeSkipped(state.base, skipped);
+      const rawOps = diffRecords(baseForDiff, diskRecords, this.deps.newId, clientTime);
+      const newOps = filterValidOps(rawOps, skipped);
+      this.checkMassDeletion(state.base, newOps);
+
       captured = newOps.length;
-      if (newOps.length > 0) {
-        state.outbox = [...state.outbox, ...newOps];
-        state.base = cloneBase(diskRecords);
+      if (newOps.length > 0 || rootRecorded) {
+        if (newOps.length > 0) {
+          state.outbox = [...state.outbox, ...newOps];
+          state.base = mergeBaseKeepingSkipped(state.base, diskRecords, skipped);
+        }
         await this.saveState(state);
       }
 
-      // Step 3: Push outbox in batches.
-      pushed = await this.pushOutbox(config, state);
+      // Step 3: Push outbox in batches (quarantining any single 400/413 op).
+      const pushRes = await this.pushOutbox(config, state);
+      pushed = pushRes.pushed;
+      rejected = pushRes.rejected;
 
       // Step 4: Pull from cursor until more is false (handling 410 resync).
       const pullRes = await this.pullInto(config, state, { persist: true });
@@ -684,7 +927,16 @@ export class SyncClient {
     }
 
     // Steps 5 & 6: Target T = server + pending outbox; write changed files conditionally.
-    const { written, deleted, conflicts } = await this.applyTargetToDisk(state, diskFiles, versions);
+    const { written, deleted, conflicts } = await this.applyTargetToDisk(
+      state,
+      diskFiles,
+      versions,
+      skipped,
+    );
+
+    const skippedList: SkippedFile[] = [...skipped.entries()]
+      .sort(([a], [b]) => compareCodeUnits(a, b))
+      .map(([path, reason]) => ({ path, reason }));
 
     return {
       bootstrapped,
@@ -695,6 +947,8 @@ export class SyncClient {
       written,
       deleted,
       conflicts,
+      skipped: skippedList,
+      rejected,
       pendingOutbox: state.outbox.length,
       cursor: state.cursor,
     };

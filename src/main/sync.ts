@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isSyncedPath } from "../ortak/sync-mapping";
-import { SyncClient, SyncError, backoffDelayMs, type SyncConfig } from "../ortak/sync-client";
+import {
+  SyncClient,
+  SyncError,
+  backoffDelayMs,
+  type SyncConfig,
+  type SyncCycleResult,
+} from "../ortak/sync-client";
 import { degisimeAbone } from "./izle";
 import { syncLog } from "./sync-log";
 import { createJsonStateStore, createNodeFileStore } from "./sync-store";
@@ -45,6 +51,8 @@ let consecutiveTransientFailures = 0;
 let lastSuccess: Date | null = null;
 /** Tracks whether we already logged that sync settings are absent (log once). */
 let absentLogged = false;
+/** Files whose ops were quarantined on server 400/413 so the tray warning stays visible. */
+const rejectedFiles = new Set<string>();
 
 /** Own writes remembered by relative path -> { mtime written (null if deleted), timestamp }. */
 const ownWrites = new Map<string, { mtime: number | null; at: number }>();
@@ -123,11 +131,29 @@ function isOwnWriteEcho(path: string): boolean {
 
 function formatUserError(e: unknown): string {
   if (e instanceof SyncError) {
+    if (e.code === "root_changed") return "veri klasörü değişti";
+    if (e.code === "mass_delete_blocked") return "çok fazla silme algılandı";
     if (e.code === "network") return "sunucuya ulaşılamadı";
     if (e.status === 401 || e.code === "unauthorized") return "yetki hatası (401)";
     if (e.status !== null) return `sunucu ${e.status}`;
   }
   return errorMessage(e);
+}
+
+function formatTrayWarning(res: SyncCycleResult): string | null {
+  const parts: string[] = [];
+  if (res.skipped.length > 0) {
+    const names = res.skipped.slice(0, 2).map((s) => s.path);
+    const more = res.skipped.length > 2 ? ` +${res.skipped.length - 2}` : "";
+    parts.push(`atlandı: ${names.join(", ")}${more}`);
+  }
+  if (rejectedFiles.size > 0) {
+    const all = [...rejectedFiles];
+    const names = all.slice(0, 2);
+    const more = all.length > 2 ? ` +${all.length - 2}` : "";
+    parts.push(`reddedildi: ${names.join(", ")}${more}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 function scheduleNextPoll(): void {
@@ -188,7 +214,15 @@ async function executeCycle(reason: string): Promise<void> {
     const res = await client!.sync(settings.config);
     consecutiveTransientFailures = 0;
     lastSuccess = new Date();
-    tepsiSyncDurumu({ sonBasarili: lastSuccess, bekleyen: res.pendingOutbox, hata: null });
+    for (const r of res.rejected) rejectedFiles.add(r.path ?? r.recordId);
+    const warning = formatTrayWarning(res);
+    tepsiSyncDurumu({
+      sonBasarili: lastSuccess,
+      bekleyen: res.pendingOutbox,
+      hata: null,
+      uyari: warning,
+    });
+
     const elapsed = Date.now() - startedAt;
     const parts: string[] = [];
     if (res.bootstrapped) parts.push(`bootstrap=${res.bootstrapped}`);
@@ -199,19 +233,44 @@ async function executeCycle(reason: string): Promise<void> {
     if (res.written.length > 0) parts.push(`written=${res.written.length}`);
     if (res.deleted.length > 0) parts.push(`deleted=${res.deleted.length}`);
     if (res.conflicts.length > 0) parts.push(`conflicts=${res.conflicts.join(",")}`);
+    if (res.skipped.length > 0) {
+      parts.push(`skipped=[${res.skipped.map((s) => `${s.path}: ${s.reason}`).join("; ")}]`);
+    }
+    if (res.rejected.length > 0) {
+      parts.push(`rejected=[${res.rejected.map((r) => `${r.path ?? r.recordId}: ${r.reason}`).join("; ")}]`);
+    }
     if (res.pendingOutbox > 0) parts.push(`pending=${res.pendingOutbox}`);
-    syncLog(`${reason}: ok${parts.length > 0 ? " " + parts.join(" ") : ""} (cursor=${res.cursor}, ${elapsed} ms)`);
+
+    // Keep the log quiet on uneventful 60 s polls; log only when something happened.
+    if (parts.length > 0) {
+      syncLog(`${reason}: ok ${parts.join(" ")} (cursor=${res.cursor}, ${elapsed} ms)`);
+    }
   } catch (e) {
+    const elapsed = Date.now() - startedAt;
+    const msg = errorMessage(e);
+    const shouldHalt = e instanceof SyncError && (e.code === "root_changed" || e.code === "mass_delete_blocked");
+    if (shouldHalt) {
+      console.error(`[sync] HALTED (${reason}):`, msg);
+      syncLog(`${reason}: HALTED (${elapsed} ms) — ${msg}`);
+      stopSync();
+      tepsiSyncDurumu({
+        sonBasarili: lastSuccess,
+        bekleyen: client?.getPendingCount() ?? 0,
+        hata: formatUserError(e),
+        durdu: true,
+      });
+      return;
+    }
+
     const retryable = e instanceof SyncError && e.retryable;
     if (retryable) {
       consecutiveTransientFailures += 1;
     } else {
       consecutiveTransientFailures = 0;
     }
-    const elapsed = Date.now() - startedAt;
-    const msg = errorMessage(e);
-    const nextBackoff =
-      retryable ? ` (retry in ${Math.round(backoffDelayMs(consecutiveTransientFailures, BACKOFF_BASE_MS, BACKOFF_CAP_MS) / 1000)}s)` : "";
+    const nextBackoff = retryable
+      ? ` (retry in ${Math.round(backoffDelayMs(consecutiveTransientFailures, BACKOFF_BASE_MS, BACKOFF_CAP_MS) / 1000)}s)`
+      : "";
     console.error(`[sync] ${reason}:`, msg);
     syncLog(`${reason}: ERROR (${elapsed} ms) — ${msg}${nextBackoff}`);
     tepsiSyncDurumu({
@@ -236,6 +295,7 @@ export function startSync(): void {
     fetch: (input, init) => globalThis.fetch(input, init),
     now: () => Date.now(),
     newId: () => randomUUID(),
+    getRootId: () => dataDir(),
   });
 
   syncLog(`started — dataDir=${dataDir()}, state=${statePath}`);
