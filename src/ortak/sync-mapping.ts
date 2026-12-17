@@ -1,6 +1,7 @@
 // Explicit .ts extension: this file also runs under plain Node (araclar/sync-client-test.mts).
 import {
   LIMITS,
+  UNSET_KEY,
   type JsonObject,
   type JsonValue,
   type OpInput,
@@ -211,9 +212,10 @@ const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ?
  * live items are appended sorted by id (code-unit order, deterministic across
  * platforms), and listed ids without a live record are dropped. Empty → `[]`.
  *
- * If a top-level array was cleared to `[]` on one device while another device
- * concurrently added a live item under that same `(path, key)`, those live items
- * are also preserved sorted by id.
+ * If a top-level array became `[]` or an inline array on one device (for
+ * example by clearing it or adding an element without `id`) while another
+ * device concurrently added live `file.item` records under that `(path, key)`,
+ * those orphaned live items are appended sorted by id so they are not hidden.
  */
 export function filesFromRecords(
   records: Iterable<RecordLike> | Record<string, RecordLike>,
@@ -276,14 +278,23 @@ export function filesFromRecords(
           }
         }
         obj[key] = arr;
-      } else if (Array.isArray(val) && val.length === 0) {
+      } else if (Array.isArray(val)) {
+        const cloned = cloneJson(val);
         const group = byKey?.get(key);
         if (group && group.size > 0) {
-          const ids = [...group.keys()].sort(compareCodeUnits);
-          obj[key] = ids.map((id) => cloneJson(group.get(id)!));
-        } else {
-          obj[key] = [];
+          // Concurrent conversion to empty or inline array while another device added items.
+          const presentIds = new Set<string>();
+          for (const el of cloned) {
+            if (isPlainObject(el) && typeof el.id === "string" && el.id.length > 0) {
+              presentIds.add(el.id);
+            }
+          }
+          const extras = [...group.keys()].filter((id) => !presentIds.has(id)).sort(compareCodeUnits);
+          for (const id of extras) {
+            cloned.push(cloneJson(group.get(id)!));
+          }
         }
+        obj[key] = cloned;
       } else {
         obj[key] = cloneJson(val);
       }
@@ -299,9 +310,10 @@ export function filesFromRecords(
  *
  * - New record → `put` (whole body).
  * - Missing record → `delete` (no body).
- * - Changed record → `patch` with only changed top-level fields; a field that
- *   disappeared is sent as `null`. (A `file` switching between a `$value`
- *   non-object wrapper and a regular object uses `put` so `$value` is replaced.)
+ * - Changed record → `patch` with only changed top-level fields; fields that
+ *   disappeared are listed in `$unset` (while `null` stays an ordinary value).
+ *   (A `file` switching between a `$value` non-object wrapper and a regular
+ *   object uses `put` so the whole shape is replaced cleanly.)
  */
 export function diffRecords(
   base: Record<string, MappedRecord>,
@@ -343,7 +355,7 @@ export function diffRecords(
     if (!prev || !next) continue;
 
     // Switching between non-object `$value` wrapper and regular object requires
-    // replacing the whole body so a stale `$value: null` is not left behind.
+    // replacing the whole body cleanly.
     if (prev.collection === FILE_COLLECTION && isValueWrapper(prev.body) !== isValueWrapper(next.body)) {
       ops.push({
         opId: newOpId(),
@@ -357,6 +369,7 @@ export function diffRecords(
     }
 
     const patchBody: JsonObject = {};
+    const unsetFields: string[] = [];
     let changed = false;
 
     for (const field of Object.keys(next.body)) {
@@ -367,10 +380,14 @@ export function diffRecords(
     }
 
     for (const field of Object.keys(prev.body)) {
-      if (!Object.prototype.hasOwnProperty.call(next.body, field) && prev.body[field] !== null) {
-        patchBody[field] = null;
+      if (!Object.prototype.hasOwnProperty.call(next.body, field)) {
+        unsetFields.push(field);
         changed = true;
       }
+    }
+
+    if (unsetFields.length > 0) {
+      patchBody[UNSET_KEY] = unsetFields;
     }
 
     if (changed) {
