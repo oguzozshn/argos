@@ -31,6 +31,7 @@ export function SettingsModal({
   onCleared,
 }: SettingsModalProps) {
   const { tercih, setTercih } = useTema();
+  const [initialSyncUrl, setInitialSyncUrl] = useState("");
   const [syncUrl, setSyncUrl] = useState("");
   const [syncToken, setSyncToken] = useState("");
   const [todoistToken, setTodoistToken] = useState("");
@@ -40,15 +41,23 @@ export function SettingsModal({
   const [confirmClear, setConfirmClear] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const normalizeServerUrl = (u: string) => u.trim().replace(/\/+$/, "");
+
   useEffect(() => {
     if (!open) return;
     setFeedback(null);
     setConfirmClear(false);
-    void loadCredentials(secrets).then((c) => {
-      setSyncUrl(c?.syncUrl ?? "");
-      setSyncToken(c?.syncToken ?? "");
-      setTodoistToken(c?.todoistToken ?? "");
-    });
+    void loadCredentials(secrets)
+      .then((c) => {
+        const loadedUrl = c?.syncUrl ?? "";
+        setInitialSyncUrl(normalizeServerUrl(loadedUrl));
+        setSyncUrl(loadedUrl);
+        setSyncToken(c?.syncToken ?? "");
+        setTodoistToken(c?.todoistToken ?? "");
+      })
+      .catch(() => {
+        setFeedback({ ok: false, text: "Kayıtlı anahtarlar okunamadı, yeniden gir." });
+      });
   }, [open, secrets]);
 
   if (!open) return null;
@@ -72,15 +81,22 @@ export function SettingsModal({
     }
     setSaving(true);
     setFeedback(null);
+    const trimmedTodoist = todoistToken.trim();
+    const normalizedUrl = normalizeServerUrl(url);
+    const serverChanged = initialSyncUrl !== "" && normalizedUrl !== initialSyncUrl;
     try {
       await saveCredentials(secrets, {
         syncUrl: url,
         syncToken: token,
-        todoistToken: todoistToken.trim() || null,
+        todoistToken: trimmedTodoist || null,
       });
-      await sync.syncNow({ rethrow: true });
-      if (todoistToken.trim()) {
+      await sync.syncNow({ resetState: serverChanged, rethrow: true });
+      setInitialSyncUrl(normalizedUrl);
+      if (trimmedTodoist) {
+        todoist.start();
         await todoist.syncNow();
+      } else {
+        todoist.stop();
       }
       setFeedback({ ok: true, text: "Ayarlar kaydedildi ve eşitlendi." });
     } catch (err) {

@@ -6,6 +6,7 @@ import { Kabuk } from "@/app/Kabuk";
 import { HaltModal } from "./HaltModal";
 import { MobileShell } from "./MobileShell";
 import {
+  clearCredentials,
   loadCredentials,
   type PhoneSyncController,
   type PhoneSyncStatus,
@@ -24,6 +25,7 @@ interface MobileAppProps {
 
 export function MobileApp({ secrets, sync, todoist, onBindOpenSettings }: MobileAppProps) {
   const [phase, setPhase] = useState<"checking" | "setup" | "ready">("checking");
+  const [setupNotice, setSetupNotice] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<PhoneSyncStatus>(() => sync.getStatus());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -40,16 +42,26 @@ export function MobileApp({ secrets, sync, todoist, onBindOpenSettings }: Mobile
   // otherwise show the first-launch Turkish setup screen.
   useEffect(() => {
     let active = true;
-    void loadCredentials(secrets).then((creds) => {
-      if (!active) return;
-      if (creds) {
-        setPhase("ready");
-        sync.start();
-        if (creds.todoistToken) todoist.start();
-      } else {
+    void loadCredentials(secrets)
+      .then((creds) => {
+        if (!active) return;
+        if (creds) {
+          setSetupNotice(null);
+          setPhase("ready");
+          sync.start();
+          if (creds.todoistToken) todoist.start();
+        } else {
+          setPhase("setup");
+        }
+      })
+      .catch(async () => {
+        // Keystore keys can be invalidated (e.g. after a lock-screen reset or restore).
+        // Clear unreadable entries and fall back to the setup screen with a Turkish notice.
+        await clearCredentials(secrets).catch(() => undefined);
+        if (!active) return;
+        setSetupNotice("Kayıtlı anahtarlar okunamadı, yeniden gir.");
         setPhase("setup");
-      }
-    });
+      });
     return () => {
       active = false;
     };
@@ -103,12 +115,16 @@ export function MobileApp({ secrets, sync, todoist, onBindOpenSettings }: Mobile
       <SetupScreen
         secrets={secrets}
         sync={sync}
+        initialNotice={setupNotice}
         onComplete={() => {
+          setSetupNotice(null);
           setPhase("ready");
           sync.start();
-          void loadCredentials(secrets).then((c) => {
-            if (c?.todoistToken) todoist.start();
-          });
+          void loadCredentials(secrets)
+            .then((c) => {
+              if (c?.todoistToken) todoist.start();
+            })
+            .catch(() => undefined);
         }}
       />
     );

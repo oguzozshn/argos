@@ -5,6 +5,7 @@ import { saveCredentials, type PhoneSyncController, type SecureStore } from "./p
 interface SetupScreenProps {
   secrets: SecureStore;
   sync: PhoneSyncController;
+  initialNotice?: string | null;
   onComplete: () => void;
 }
 
@@ -13,7 +14,7 @@ interface SetupScreenProps {
  * device token (`phone` entry of `SYNC_TOKENS`), and optional Todoist token,
  * stores them in Android Keystore, and runs the initial bootstrap sync.
  */
-export function SetupScreen({ secrets, sync, onComplete }: SetupScreenProps) {
+export function SetupScreen({ secrets, sync, initialNotice, onComplete }: SetupScreenProps) {
   const [syncUrl, setSyncUrl] = useState("");
   const [syncToken, setSyncToken] = useState("");
   const [todoistToken, setTodoistToken] = useState("");
@@ -71,6 +72,12 @@ export function SetupScreen({ secrets, sync, onComplete }: SetupScreenProps) {
             telefon cihaz anahtarını gir.
           </p>
         </div>
+
+        {initialNotice && !error && (
+          <div className="m-alert m-alert-warn" role="status">
+            {initialNotice}
+          </div>
+        )}
 
         <form className="m-form" onSubmit={(e) => void handleSubmit(e)}>
           <label className="m-field">
