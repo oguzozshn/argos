@@ -21,6 +21,10 @@
   gap: var(--b2);
 }
 
+:global(:root[data-platform="mobile"]) .gez {
+  flex-wrap: wrap;
+}
+
 /* --- ızgara -------------------------------------------------------------- */
 
 .baslikSatiri {
@@ -43,6 +47,20 @@
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
   padding: var(--b4) var(--b5) var(--b5);
+}
+
+:global(:root[data-platform="mobile"]) .baslikSatiri {
+  padding: var(--b2) var(--b2);
+}
+
+:global(:root[data-platform="mobile"]) .izgara {
+  gap: 3px;
+  padding: var(--b2);
+}
+
+:global(:root[data-platform="mobile"]) .hucre {
+  min-height: 54px;
+  padding: 4px;
 }
 
 /* Dar pencerede içerik hücreden taşmasın: sütun genişliği içeriğe göre değil ızgaraya göre. */

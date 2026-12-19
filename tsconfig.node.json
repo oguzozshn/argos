@@ -6,7 +6,11 @@
     "src/ortak/**/*",
     "araclar/**/*",
     "sync/src/auth.ts",
-    "sync/src/core.ts"
+    "sync/src/core.ts",
+    "mobile/src/virtual-store.ts",
+    "mobile/src/phone-sync.ts",
+    "mobile/src/phone-todoist.ts",
+    "mobile/src/phone-bridge.ts"
   ],
   "compilerOptions": {
     "composite": true,

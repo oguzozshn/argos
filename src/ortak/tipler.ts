@@ -30,8 +30,10 @@ export interface Ortam {
   /** Ayar için sırayla bakılan yollar ve o an var olup olmadıkları. */
   arananYollar: { yol: string; bulundu: boolean }[];
   surum: string;
-  /** "win32" · "darwin" · "linux" — arayüz tarafında node tipleri yok, dizge. */
+  /** "win32" · "darwin" · "linux" · "android" — arayüz tarafında node tipleri yok, dizge. */
   platform: string;
+  /** True when running inside the mobile Capacitor app; absent on desktop. */
+  mobil?: boolean;
   paketli: boolean;
   /**
    * Seçilen klasör ayara yazıldı ama başka bir kaynak (ortam değişkeni, exe

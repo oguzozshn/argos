@@ -1,0 +1,637 @@
+/*
+ * Mobile-only stylesheet (loaded ONLY by `mobile/src/main.tsx`, never by desktop).
+ * All rules are scoped to `:root[data-platform="mobile"]` or `.m-*` mobile components.
+ */
+
+:root[data-platform="mobile"] {
+  --baslik-yukseklik: 52px;
+  --m-tabbar-h: 62px;
+  --m-subnav-h: 48px;
+  /* Android's default monospace lacks the Turkish Lira glyph (U+20BA); use tabular-nums sans-serif first. */
+  --aile-sayi: system-ui, -apple-system, "Roboto", ui-monospace, monospace;
+}
+
+:root[data-platform="mobile"],
+:root[data-platform="mobile"] body,
+:root[data-platform="mobile"] #kok {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-platform="mobile"] body {
+  touch-action: manipulation;
+}
+
+/* Minimum 40px touch targets for interactive controls on mobile. */
+:root[data-platform="mobile"] button,
+:root[data-platform="mobile"] input:not([type="checkbox"]):not([type="radio"]),
+:root[data-platform="mobile"] select {
+  min-height: 40px;
+}
+
+:root[data-platform="mobile"] table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* --- animations ----------------------------------------------------------- */
+
+@keyframes m-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.m-spin {
+  animation: m-spin 0.9s linear infinite;
+}
+
+/* --- top bar settings / sync indicator ------------------------------------ */
+
+.m-header-sync {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  right: 8px;
+  z-index: 45;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-tam);
+  border: 1px solid var(--cizgi);
+  background: var(--kart);
+  color: var(--metin-orta);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--golge1);
+}
+
+.m-header-sync-warn {
+  border-color: var(--uyari);
+  color: var(--uyari);
+}
+
+.m-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--uyari);
+}
+
+/* --- multi-route module sub-navigation strip ------------------------------ */
+
+.m-subnav {
+  position: fixed;
+  top: calc(var(--baslik-yukseklik) + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  z-index: 35;
+  height: var(--m-subnav-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  background: var(--zemin);
+  border-bottom: 1px solid var(--cizgi);
+  scrollbar-width: none;
+}
+
+.m-subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.m-subnav-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-tam);
+  font-size: var(--y4);
+  font-weight: var(--sik-orta);
+  color: var(--metin-orta);
+  background: var(--zemin-alt);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.m-subnav-active {
+  background: var(--vurgu);
+  color: var(--vurgu-metin);
+}
+
+/* Add extra top clearance on main content when a sub-nav strip is present. */
+:root[data-platform="mobile"] body:has(.m-subnav) main {
+  padding-top: var(--m-subnav-h);
+}
+
+/* --- fixed bottom tab bar ------------------------------------------------- */
+
+.m-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  min-height: calc(var(--m-tabbar-h) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--kart);
+  border-top: 1px solid var(--cizgi);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.m-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 54px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--metin-soluk);
+  font-size: 11px;
+  font-weight: var(--sik-orta);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.m-tab-active {
+  color: var(--vurgu);
+}
+
+.m-tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.m-tab-icon-wrap .m-dot {
+  top: -2px;
+  right: -4px;
+}
+
+/* --- setup screen --------------------------------------------------------- */
+
+.m-setup-page {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--zemin);
+  overflow-y: auto;
+}
+
+.m-setup-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--kart);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r3);
+  box-shadow: var(--golge2);
+  padding: 24px 20px;
+}
+
+.m-setup-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.m-setup-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r2);
+  background: var(--vurgu-yumusak);
+  color: var(--vurgu);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-setup-head h1 {
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.m-setup-head p {
+  color: var(--metin-orta);
+  font-size: var(--y4);
+}
+
+/* --- forms & buttons ------------------------------------------------------ */
+
+.m-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.m-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-field > span {
+  font-size: var(--y4);
+  font-weight: var(--sik-orta);
+  color: var(--metin-orta);
+}
+
+.m-field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--cizgi-koyu);
+  border-radius: var(--r1);
+  background: var(--zemin);
+  color: var(--metin);
+  font-size: 15px;
+}
+
+.m-field input:focus {
+  border-color: var(--vurgu);
+  background: var(--kart);
+}
+
+.m-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-secret-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.m-icon-btn {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r1);
+  background: var(--zemin);
+  color: var(--metin-orta);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.m-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r1);
+  border: 1px solid transparent;
+  font-size: var(--y3);
+  font-weight: var(--sik-orta);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.m-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.m-btn-primary {
+  background: var(--vurgu);
+  color: var(--vurgu-metin);
+}
+
+.m-btn-secondary {
+  background: var(--zemin-alt);
+  border-color: var(--cizgi-koyu);
+  color: var(--metin);
+}
+
+.m-btn-danger {
+  background: var(--hata);
+  color: #ffffff;
+}
+
+.m-btn-ghost-danger {
+  background: transparent;
+  border-color: var(--hata);
+  color: var(--hata);
+}
+
+.m-hint {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+  line-height: 1.45;
+}
+
+.m-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r1);
+  background: var(--vurgu-yumusak);
+  color: var(--vurgu-koyu);
+  font-size: var(--y4);
+}
+
+/* --- alerts --------------------------------------------------------------- */
+
+.m-alert {
+  padding: 12px 14px;
+  border-radius: var(--r1);
+  font-size: var(--y4);
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-alert-error {
+  background: var(--hata-yumusak);
+  border: 1px solid var(--hata);
+  color: var(--hata);
+}
+
+.m-alert-warn {
+  background: var(--uyari-yumusak);
+  border: 1px solid var(--uyari);
+  color: var(--uyari);
+}
+
+.m-alert-ok {
+  background: var(--iyi-yumusak);
+  border: 1px solid var(--iyi);
+  color: var(--iyi);
+}
+
+/* --- overlays, sheets & dialogs ------------------------------------------- */
+
+.m-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(27, 26, 23, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.m-overlay-bottom {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.m-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 85dvh;
+  background: var(--kart);
+  border-radius: var(--r3) var(--r3) 0 0;
+  box-shadow: var(--golge3);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+}
+
+.m-sheet-tall {
+  border-radius: var(--r3);
+  max-height: 88dvh;
+}
+
+.m-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--cizgi);
+}
+
+.m-sheet-head h2 {
+  font-size: 18px;
+}
+
+.m-sheet-body {
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.m-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-section h3 {
+  font-size: var(--y5);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--metin-soluk);
+}
+
+.m-stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.m-stat {
+  background: var(--zemin);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-stat span {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+.m-stat strong {
+  font-size: var(--y3);
+  color: var(--metin);
+}
+
+.m-row-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.m-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: var(--zemin);
+  padding: 4px;
+  border-radius: var(--r2);
+  border: 1px solid var(--cizgi);
+}
+
+.m-seg-btn {
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--metin-orta);
+  font-weight: var(--sik-orta);
+  cursor: pointer;
+}
+
+.m-seg-active {
+  background: var(--kart);
+  color: var(--metin);
+  box-shadow: var(--golge1);
+}
+
+.m-skipped-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--y5);
+}
+
+.m-danger-zone {
+  padding-top: 8px;
+  border-top: 1px solid var(--cizgi);
+}
+
+/* --- "Daha fazla" menu list ----------------------------------------------- */
+
+.m-more-list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 16px;
+  gap: 4px;
+}
+
+.m-more-item {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r2);
+  background: transparent;
+  color: var(--metin);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: var(--sik-orta);
+  text-align: left;
+  cursor: pointer;
+}
+
+.m-more-active {
+  background: var(--vurgu-yumusak);
+  color: var(--vurgu-koyu);
+}
+
+.m-more-label {
+  flex: 1;
+}
+
+.m-more-badge {
+  padding: 2px 8px;
+  border-radius: var(--r-tam);
+  background: var(--uyari-yumusak);
+  color: var(--uyari);
+  font-size: var(--y5);
+}
+
+.m-more-sep {
+  height: 1px;
+  background: var(--cizgi);
+  margin: 6px 4px;
+}
+
+/* --- halt confirmation dialog --------------------------------------------- */
+
+.m-dialog {
+  width: 100%;
+  max-width: 400px;
+  max-height: 85dvh;
+  overflow-y: auto;
+  background: var(--kart);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r3);
+  box-shadow: var(--golge3);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.m-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.m-dialog-head h2 {
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.m-warn-icon {
+  color: var(--uyari);
+  flex-shrink: 0;
+}
+
+.m-dialog-text {
+  font-size: var(--y4);
+  color: var(--metin-orta);
+  line-height: 1.5;
+}
+
+.m-path-list {
+  margin: 0;
+  padding: 10px 12px 10px 26px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--zemin);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r1);
+  font-family: var(--aile-sayi);
+  font-size: var(--y5);
+  color: var(--metin);
+}
+
+.m-path-more {
+  color: var(--metin-soluk);
+  font-style: italic;
+}
+
+.m-dialog-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.m-dialog-actions-stack {
+  flex-direction: column;
+}

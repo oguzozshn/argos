@@ -152,6 +152,10 @@
   }
 }
 
+:global(:root[data-platform="mobile"]) .form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .alan {
   display: flex;
   flex-direction: column;
@@ -252,6 +256,19 @@
   border-bottom: 1px solid var(--cizgi);
   background: var(--kart-hover);
   align-items: center;
+}
+
+:global(:root[data-platform="mobile"]) .suzgec {
+  padding: var(--b3);
+}
+
+:global(:root[data-platform="mobile"]) .suzgec > * {
+  max-width: 100%;
+}
+
+:global(:root[data-platform="mobile"]) .suzgecArama {
+  flex: 1 1 100%;
+  max-width: 100%;
 }
 
 /* --- bütçe çubuğu -------------------------------------------------------- */

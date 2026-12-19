@@ -301,3 +301,37 @@
 .seritIkincil {
   opacity: 0.85;
 }
+
+/* --- mobile-only layout overrides (never matched on desktop) ------------ */
+
+:global(:root[data-platform="mobile"]) .kabuk {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(var(--baslik-yukseklik) + env(safe-area-inset-top, 0px)) minmax(0, 1fr);
+  grid-template-areas:
+    "baslik"
+    "icerik";
+}
+
+:global(:root[data-platform="mobile"]) .kenar {
+  display: none;
+}
+
+:global(:root[data-platform="mobile"]) .baslikCubugu {
+  padding: env(safe-area-inset-top, 0px) 56px 0 var(--b4);
+  -webkit-app-region: no-drag;
+}
+
+:global(:root[data-platform="mobile"]) .kirinti {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:global(:root[data-platform="mobile"]) .paletDugmesi {
+  display: none;
+}
+
+:global(:root[data-platform="mobile"]) .icerikIc {
+  max-width: 100%;
+  padding: var(--b4) var(--b3) calc(84px + env(safe-area-inset-bottom, 0px));
+}

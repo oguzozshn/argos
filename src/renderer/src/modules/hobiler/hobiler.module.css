@@ -19,6 +19,26 @@
   }
 }
 
+:global(:root[data-platform="mobile"]) .duzen,
+:global(:root[data-platform="mobile"]) .duzenPanelli {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--b4);
+}
+
+:global(:root[data-platform="mobile"]) .alanlar {
+  position: static;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+:global(:root[data-platform="mobile"]) .alanBag {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+
 /* --- alan listesi ------------------------------------------------------ */
 
 .alanlar {
