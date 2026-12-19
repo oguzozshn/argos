@@ -1,0 +1,420 @@
+/* Günlük. Mood is a diverging scale (1 bad … 5 good): red, a neutral gray at
+   3, blue. Each theme has its own steps; dark steps get brighter with strength. */
+
+:global(:root) {
+  --ruh-1: #d93a3b;
+  --ruh-2: #f3a3a3;
+  --ruh-3: #c4c4c4;
+  --ruh-4: #9dc8f7;
+  --ruh-5: #1b64be;
+  /* Chart series: categorical slots 1 and 2 of the validated palette. */
+  --seri-ruh: #257de0;
+  --seri-enerji: #f47230;
+}
+
+:global(:root[data-tema="koyu"]) {
+  --ruh-1: #eb6263;
+  --ruh-2: #8a4142;
+  --ruh-3: #5c5c5c;
+  --ruh-4: #24538f;
+  --ruh-5: #4a9cf2;
+  --seri-ruh: #338ced;
+  --seri-enerji: #e76624;
+}
+
+/* --- lock ------------------------------------------------------------------ */
+
+.kilit {
+  display: grid;
+  gap: var(--b4);
+  max-width: 440px;
+  margin: var(--b6) auto;
+  padding: var(--b7);
+  background: var(--kart);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r3);
+  box-shadow: var(--golge1);
+}
+
+.kilitIkon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r2);
+  background: var(--vurgu-yumusak);
+  color: var(--vurgu);
+}
+
+.kilitBaslik {
+  margin: 0;
+  font-size: var(--y2);
+  font-weight: var(--sik-kalin);
+}
+
+.kilitMetin {
+  margin: 0;
+  color: var(--metin-orta);
+  font-size: var(--y4);
+  line-height: 1.5;
+}
+
+.kilitUyari {
+  margin: 0;
+  padding: var(--b3) var(--b4);
+  border-radius: var(--r2);
+  background: var(--uyari-yumusak);
+  color: var(--metin);
+  font-size: var(--y4);
+  line-height: 1.5;
+}
+
+.kilitHata {
+  margin: 0;
+  color: var(--hata);
+  font-size: var(--y4);
+}
+
+:global(:root[data-platform="mobile"]) .kilit {
+  margin: var(--b3) 0;
+  padding: var(--b5);
+}
+
+/* --- day header ------------------------------------------------------------ */
+
+.gunBasi {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--b4);
+  margin-bottom: var(--b5);
+}
+
+.gunGezinti {
+  display: flex;
+  align-items: center;
+  gap: var(--b1);
+  min-width: 0;
+}
+
+.gunTarih {
+  position: relative;
+  font-size: var(--y2);
+  font-weight: var(--sik-kalin);
+  padding: 0 var(--b2);
+  cursor: pointer;
+}
+
+/* The native date picker lies over the date text: tapping the date opens it. */
+.gunSecici {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+
+.gunSecici::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.olcumler {
+  display: grid;
+  gap: var(--b2);
+}
+
+.puanSatiri {
+  display: grid;
+  grid-template-columns: 72px auto 84px;
+  align-items: center;
+  gap: var(--b3);
+}
+
+.puanAd {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+.puanEtiket {
+  font-size: var(--y5);
+  color: var(--metin-orta);
+}
+
+.puanlar {
+  display: flex;
+  gap: 4px;
+}
+
+.puan {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-tam);
+  border: 1px solid var(--cizgi);
+  background: var(--kart);
+  color: var(--metin-orta);
+  font: inherit;
+  font-size: var(--y5);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.puan:hover {
+  border-color: var(--cizgi-koyu);
+}
+
+.puanSecili {
+  border-color: var(--metin);
+  color: var(--metin);
+  font-weight: var(--sik-kalin);
+  box-shadow: inset 0 0 0 2px var(--kart);
+}
+
+.puanSecili:not([data-puan]) {
+  background: var(--vurgu-yumusak);
+  border-color: var(--vurgu);
+}
+
+.puanSecili[data-puan="1"] { background: var(--ruh-1); }
+.puanSecili[data-puan="2"] { background: var(--ruh-2); }
+.puanSecili[data-puan="3"] { background: var(--ruh-3); }
+.puanSecili[data-puan="4"] { background: var(--ruh-4); }
+.puanSecili[data-puan="5"] { background: var(--ruh-5); }
+
+:global(:root[data-platform="mobile"]) .gunBasi {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+:global(:root[data-platform="mobile"]) .gunTarih {
+  flex: 1;
+  font-size: var(--y3);
+  text-align: center;
+}
+
+:global(:root[data-platform="mobile"]) .puanSatiri {
+  grid-template-columns: 64px 1fr;
+}
+
+:global(:root[data-platform="mobile"]) .puanEtiket {
+  display: none;
+}
+
+:global(:root[data-platform="mobile"]) .puanlar {
+  justify-content: space-between;
+}
+
+:global(:root[data-platform="mobile"]) .puan {
+  width: 44px;
+  height: 44px;
+}
+
+/* --- entries --------------------------------------------------------------- */
+
+.kayitlar {
+  display: grid;
+  gap: var(--b4);
+}
+
+.tekKayit {
+  padding: var(--b2) 0;
+}
+
+.kayitKart {
+  padding: var(--b4) var(--b5);
+  background: var(--kart);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r3);
+  box-shadow: var(--golge1);
+}
+
+.kayitUst {
+  display: flex;
+  align-items: center;
+  gap: var(--b3);
+  min-height: 32px;
+}
+
+.kayitSaat {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+  font-variant-numeric: tabular-nums;
+}
+
+.kayitBaslik {
+  margin: var(--b2) 0;
+  font-size: var(--y2);
+  font-weight: var(--sik-kalin);
+}
+
+.kayitKartBaslik {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--y3);
+  font-weight: var(--sik-orta);
+  overflow-wrap: anywhere;
+}
+
+.kayitEylem {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.etiketler {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--b1);
+  margin-top: var(--b3);
+}
+
+.ipucu {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+.uyariSerit {
+  margin: 0;
+  padding: var(--b3) var(--b4);
+  border-radius: var(--r2);
+  background: var(--uyari-yumusak);
+  font-size: var(--y4);
+}
+
+/* --- editor ---------------------------------------------------------------- */
+
+.duzenleyici {
+  display: grid;
+  gap: var(--b3);
+}
+
+.baslikGiris,
+.metinGiris,
+.etiketGiris {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+  background: var(--zemin);
+  color: var(--metin);
+  font: inherit;
+  padding: var(--b2) var(--b3);
+}
+
+.baslikGiris:focus,
+.metinGiris:focus,
+.etiketGiris:focus {
+  outline: 2px solid var(--vurgu);
+  outline-offset: -1px;
+}
+
+.baslikGiris {
+  font-size: var(--y3);
+  font-weight: var(--sik-orta);
+}
+
+.metinGiris {
+  min-height: 140px;
+  resize: vertical;
+  line-height: 1.6;
+  font-size: var(--y4);
+}
+
+.etiketGiris {
+  font-size: var(--y5);
+}
+
+.duzenleyiciAlt {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--b2);
+}
+
+.duzenleyiciAlt .ipucu {
+  margin-right: auto;
+}
+
+:global(:root[data-platform="mobile"]) .duzenleyiciAlt .ipucu {
+  display: none;
+}
+
+:global(:root[data-platform="mobile"]) .kayitKart {
+  padding: var(--b3) var(--b4);
+}
+
+/* --- Markdown -------------------------------------------------------------- */
+
+.md {
+  font-size: var(--y4);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.mdParagraf {
+  margin: 0 0 var(--b3);
+}
+
+.mdBaslik {
+  margin: var(--b4) 0 var(--b2);
+  font-weight: var(--sik-kalin);
+}
+
+.md h3.mdBaslik { font-size: var(--y2); }
+.md h4.mdBaslik { font-size: var(--y3); }
+.md h5.mdBaslik { font-size: var(--y4); }
+
+.mdListe {
+  margin: 0 0 var(--b3);
+  padding-left: var(--b6);
+}
+
+.mdKutu {
+  margin: 0 var(--b2) 0 0;
+  vertical-align: middle;
+}
+
+.mdAlinti {
+  margin: 0 0 var(--b3);
+  padding: var(--b1) var(--b4);
+  border-left: 3px solid var(--cizgi-koyu);
+  color: var(--metin-orta);
+}
+
+.mdKod {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: var(--r1);
+  background: var(--zemin-alt);
+}
+
+.mdBlokKod {
+  margin: 0 0 var(--b3);
+  padding: var(--b3);
+  border-radius: var(--r2);
+  background: var(--zemin-alt);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: var(--y5);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.mdCizgi {
+  border: 0;
+  border-top: 1px solid var(--cizgi);
+  margin: var(--b4) 0;
+}
+
+.mdBag {
+  text-decoration: underline;
+  text-decoration-color: var(--cizgi-koyu);
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}

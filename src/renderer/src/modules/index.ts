@@ -127,6 +127,7 @@ export interface Modul {
 // Kayıt. Yeni modül eklemek = klasör + buraya bir satır.
 // (Modül dosyaları buradan yalnızca tip alır, o da derlemede silinir — döngü yok.)
 import { asistanModulu } from "./asistan";
+import { gunlukModulu } from "./gunluk";
 import { harcamaModulu } from "./harcama";
 import { hobilerModulu } from "./hobiler";
 import { programsModule } from "./programs";
@@ -140,4 +141,5 @@ export const moduller: Modul[] = [
   programsModule,
   harcamaModulu,
   hobilerModulu,
+  gunlukModulu,
 ];
