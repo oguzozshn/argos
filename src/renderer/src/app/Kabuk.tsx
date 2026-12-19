@@ -1,6 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { moduller } from "@/modules";
 import { ekranGecisi } from "@/ui/hareket";
@@ -242,11 +242,12 @@ function Icerik() {
   );
 }
 
-export function Kabuk() {
+export function Kabuk({ ek }: { ek?: ReactNode } = {}) {
   return (
     <MotionConfig reducedMotion="user">
       <HashRouter>
         <Icerik />
+        {ek}
       </HashRouter>
     </MotionConfig>
   );

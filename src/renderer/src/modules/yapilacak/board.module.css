@@ -14,6 +14,46 @@
   grid-template-columns: 250px minmax(0, 1fr) 380px;
 }
 
+:global(:root[data-platform="mobile"]) .board,
+:global(:root[data-platform="mobile"]) .boardWithPanel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--b4);
+}
+
+:global(:root[data-platform="mobile"]) .sidebar {
+  position: static;
+  max-height: 210px;
+  padding: var(--b2);
+  background: var(--zemin-alt);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+}
+
+:global(:root[data-platform="mobile"]) .check {
+  position: relative;
+  min-height: 22px;
+  width: 22px;
+  height: 22px;
+}
+
+:global(:root[data-platform="mobile"]) .check::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+
+:global(:root[data-platform="mobile"]) .groupAdd,
+:global(:root[data-platform="mobile"]) .star {
+  min-width: 40px;
+  min-height: 40px;
+  width: 40px;
+  height: 40px;
+}
+
+:global(:root[data-platform="mobile"]) .row {
+  padding: 10px 12px 10px 16px;
+}
+
 .notice {
   display: flex;
   align-items: center;
