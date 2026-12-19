@@ -2,11 +2,15 @@ import { Capacitor, CapacitorHttp, registerPlugin } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { StatusBar, Style } from "@capacitor/status-bar";
-import type { JsonValue } from "../../src/ortak/sync-protocol";
 import type { FetchInit, FetchLike, FetchResponse, StateStore, SyncState } from "../../src/ortak/sync-client";
 import { BASLIK_RENKLERI } from "../../src/ortak/tipler";
 import type { SecureStore } from "./phone-sync";
-import type { FileBackend, StoredFile } from "./virtual-store";
+import { buildNativeFetchResponse } from "./phone-todoist";
+import {
+  createAtomicFileBackend,
+  type FileBackend,
+  type StoredEntry,
+} from "./virtual-store";
 
 /**
  * Native Capacitor implementations for Android storage, Keystore-backed
@@ -80,56 +84,28 @@ const DATA_ROOT = "data";
 const STATE_FILE = "sync-state.json";
 const STATE_TMP = "sync-state.json.tmp";
 
-async function walkDir(relDir: string, out: Map<string, StoredFile>): Promise<void> {
-  const dirPath = relDir ? `${DATA_ROOT}/${relDir}` : DATA_ROOT;
-  let listing: Awaited<ReturnType<typeof Filesystem.readdir>>;
-  try {
-    listing = await Filesystem.readdir({ path: dirPath, directory: Directory.Data });
-  } catch {
-    return;
-  }
-  for (const entry of listing.files) {
-    if (entry.name.startsWith(".")) continue;
-    const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-    if (entry.type === "directory") {
-      await walkDir(childRel, out);
-    } else if (entry.name.endsWith(".json")) {
-      try {
-        const read = await Filesystem.readFile({
-          path: `${DATA_ROOT}/${childRel}`,
-          directory: Directory.Data,
-          encoding: Encoding.UTF8,
-        });
-        const text = typeof read.data === "string" ? read.data : await read.data.text();
-        const content = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as JsonValue;
-        const mtime = typeof entry.mtime === "number" && entry.mtime > 0 ? entry.mtime : Date.now();
-        out.set(childRel, { content, mtime });
-      } catch {
-        // Corrupt file on disk is skipped during hydration rather than crashing startup.
-      }
-    }
-  }
-}
-
 /**
- * Durable `FileBackend` backed by Capacitor `Filesystem` under `Directory.Data/data`.
+ * Durable atomic `FileBackend` backed by Capacitor `Filesystem` under `Directory.Data/data`.
  * Files survive restarts and app updates and are not subject to WebView cache eviction.
+ * Writes go through `<path>.tmp` + `Filesystem.rename`; stray `*.tmp` files are cleaned on
+ * hydration; unreadable `.json` files stay in the map as corrupt entries so sync skips them
+ * instead of pushing deletes across devices.
  */
 export function createCapacitorFileBackend(): FileBackend {
   if (!Capacitor.isNativePlatform()) {
-    // Browser preview fallback using IndexedDB-free localStorage snapshot.
+    // Browser preview fallback using localStorage snapshot.
     const KEY = "argos.mobile.preview.files";
-    const loadMap = (): Map<string, StoredFile> => {
+    const loadMap = (): Map<string, StoredEntry> => {
       try {
         const raw = window.localStorage.getItem(KEY);
         if (!raw) return new Map();
-        const obj = JSON.parse(raw) as Record<string, StoredFile>;
+        const obj = JSON.parse(raw) as Record<string, StoredEntry>;
         return new Map(Object.entries(obj));
       } catch {
         return new Map();
       }
     };
-    const saveMap = (map: Map<string, StoredFile>) => {
+    const saveMap = (map: Map<string, StoredEntry>) => {
       try {
         window.localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(map)));
       } catch {
@@ -153,7 +129,7 @@ export function createCapacitorFileBackend(): FileBackend {
   }
 
   let ensured = false;
-  const ensureRoot = async (): Promise<void> => {
+  const ensureDir = async (): Promise<void> => {
     if (ensured) return;
     try {
       await Filesystem.mkdir({ path: DATA_ROOT, directory: Directory.Data, recursive: true });
@@ -163,9 +139,9 @@ export function createCapacitorFileBackend(): FileBackend {
     ensured = true;
   };
 
-  return {
-    async exists(): Promise<boolean> {
-      await ensureRoot();
+  return createAtomicFileBackend({
+    async existsDir(): Promise<boolean> {
+      await ensureDir();
       try {
         const info = await Filesystem.stat({ path: DATA_ROOT, directory: Directory.Data });
         return info.type === "directory";
@@ -174,32 +150,49 @@ export function createCapacitorFileBackend(): FileBackend {
       }
     },
 
-    async loadAll(): Promise<Map<string, StoredFile>> {
-      await ensureRoot();
-      const map = new Map<string, StoredFile>();
-      await walkDir("", map);
-      return map;
+    ensureDir,
+
+    async readdir(relDir: string) {
+      const dirPath = relDir ? `${DATA_ROOT}/${relDir}` : DATA_ROOT;
+      const listing = await Filesystem.readdir({ path: dirPath, directory: Directory.Data });
+      return listing.files.map((entry) => ({
+        name: entry.name,
+        type: entry.type === "directory" ? ("directory" as const) : ("file" as const),
+        mtime: typeof entry.mtime === "number" ? entry.mtime : undefined,
+      }));
     },
 
-    async saveFile(path: string, file: StoredFile): Promise<void> {
-      await ensureRoot();
-      await Filesystem.writeFile({
-        path: `${DATA_ROOT}/${path}`,
+    async readText(relPath: string): Promise<string> {
+      const read = await Filesystem.readFile({
+        path: `${DATA_ROOT}/${relPath}`,
         directory: Directory.Data,
-        data: JSON.stringify(file.content, null, 2) + "\n",
+        encoding: Encoding.UTF8,
+      });
+      return typeof read.data === "string" ? read.data : await read.data.text();
+    },
+
+    async writeText(relPath: string, text: string): Promise<void> {
+      await Filesystem.writeFile({
+        path: `${DATA_ROOT}/${relPath}`,
+        directory: Directory.Data,
+        data: text,
         encoding: Encoding.UTF8,
         recursive: true,
       });
     },
 
-    async deleteFile(path: string): Promise<void> {
-      try {
-        await Filesystem.deleteFile({ path: `${DATA_ROOT}/${path}`, directory: Directory.Data });
-      } catch {
-        // Already absent.
-      }
+    async rename(fromRelPath: string, toRelPath: string): Promise<void> {
+      await Filesystem.rename({
+        from: `${DATA_ROOT}/${fromRelPath}`,
+        to: `${DATA_ROOT}/${toRelPath}`,
+        directory: Directory.Data,
+      });
     },
-  };
+
+    async deleteFile(relPath: string): Promise<void> {
+      await Filesystem.deleteFile({ path: `${DATA_ROOT}/${relPath}`, directory: Directory.Data });
+    },
+  });
 }
 
 /**
@@ -340,11 +333,7 @@ export function installNativeTodoistFetch(): void {
       connectTimeout: 20_000,
       readTimeout: 30_000,
     });
-    const text = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "");
-    return new Response(text, {
-      status: res.status,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-    });
+    return buildNativeFetchResponse(res.status, res.data);
   }) as typeof fetch;
 }
 

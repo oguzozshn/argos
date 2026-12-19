@@ -30,31 +30,139 @@ export interface StoredFile {
   mtime: number;
 }
 
+/**
+ * Placeholder for a JSON file that exists on storage but could not be read or
+ * parsed during hydration. Kept in the virtual folder instead of dropped so
+ * sync skips it rather than pushing a delete across every device.
+ */
+export interface CorruptFile {
+  corrupt: string;
+  mtime: number;
+}
+
+export type StoredEntry = StoredFile | CorruptFile;
+
+export function isCorruptEntry(entry: StoredEntry): entry is CorruptFile {
+  return "corrupt" in entry;
+}
+
 export interface FileBackend {
   /** Whether the backing data root exists on storage. */
   exists(): Promise<boolean>;
   /** Loads all stored files on first hydration (`/-separated` relative paths). */
-  loadAll(): Promise<Map<string, StoredFile>>;
+  loadAll(): Promise<Map<string, StoredEntry>>;
   /** Persists one file durably. */
   saveFile(path: string, file: StoredFile): Promise<void>;
   /** Removes one file durably (idempotent when already absent). */
   deleteFile(path: string): Promise<void>;
 }
 
+export interface RawFsEntry {
+  name: string;
+  type: "file" | "directory";
+  mtime?: number;
+}
+
+/** Minimal filesystem primitives used by `createAtomicFileBackend`. */
+export interface RawFsIo {
+  existsDir(): Promise<boolean>;
+  ensureDir(): Promise<void>;
+  readdir(relDir: string): Promise<RawFsEntry[]>;
+  readText(relPath: string): Promise<string>;
+  writeText(relPath: string, text: string): Promise<void>;
+  rename(fromRelPath: string, toRelPath: string): Promise<void>;
+  deleteFile(relPath: string): Promise<void>;
+}
+
+/**
+ * Builds an atomic `FileBackend` over raw filesystem primitives:
+ * - `saveFile` writes `<path>.tmp` then renames over `<path>` so an
+ *   interrupted write never leaves a truncated target file.
+ * - `loadAll` cleans up stray `*.tmp` files and keeps unreadable/corrupt
+ *   `.json` files as `CorruptFile` entries so sync skips them rather than
+ *   treating them as deleted.
+ */
+export function createAtomicFileBackend(io: RawFsIo, now: () => number = () => Date.now()): FileBackend {
+  async function walk(relDir: string, out: Map<string, StoredEntry>): Promise<void> {
+    let entries: RawFsEntry[];
+    try {
+      entries = await io.readdir(relDir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.type === "directory") {
+        await walk(childRel, out);
+      } else if (entry.name.endsWith(".tmp")) {
+        // Best-effort cleanup of interrupted atomic writes.
+        await io.deleteFile(childRel).catch(() => undefined);
+      } else if (entry.name.endsWith(".json")) {
+        const mtime = typeof entry.mtime === "number" && entry.mtime > 0 ? entry.mtime : now();
+        try {
+          const text = await io.readText(childRel);
+          const content = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as JsonValue;
+          out.set(childRel, { content, mtime });
+        } catch (err) {
+          out.set(childRel, {
+            corrupt: err instanceof Error ? err.message : String(err),
+            mtime,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    async exists(): Promise<boolean> {
+      return io.existsDir();
+    },
+
+    async loadAll(): Promise<Map<string, StoredEntry>> {
+      await io.ensureDir();
+      const map = new Map<string, StoredEntry>();
+      await walk("", map);
+      return map;
+    },
+
+    async saveFile(path: string, file: StoredFile): Promise<void> {
+      await io.ensureDir();
+      const tmpPath = `${path}.tmp`;
+      const payload = JSON.stringify(file.content, null, 2) + "\n";
+      await io.writeText(tmpPath, payload);
+      await io.rename(tmpPath, path);
+    },
+
+    async deleteFile(path: string): Promise<void> {
+      try {
+        await io.deleteFile(path);
+      } catch {
+        // Already absent.
+      }
+    },
+  };
+}
+
 /** Pure in-memory `FileBackend` for unit/integration tests. */
 export class InMemoryFileBackend implements FileBackend {
-  private readonly files = new Map<string, StoredFile>();
+  private readonly files = new Map<string, StoredEntry>();
   private rootPresent = true;
 
   setExists(value: boolean): void {
     this.rootPresent = value;
   }
 
+  /** Marks a path as an unreadable/corrupt file on storage (for tests). */
+  setCorrupt(path: string, error: string, mtime = Date.now()): void {
+    this.files.set(path, { corrupt: error, mtime });
+  }
+
   /** Direct read/write helper for test inspection. */
-  snapshot(): Map<string, StoredFile> {
-    const out = new Map<string, StoredFile>();
+  snapshot(): Map<string, StoredEntry> {
+    const out = new Map<string, StoredEntry>();
     for (const [k, v] of this.files) {
-      out.set(k, { content: cloneJson(v.content), mtime: v.mtime });
+      out.set(k, isCorruptEntry(v) ? { ...v } : { content: cloneJson(v.content), mtime: v.mtime });
     }
     return out;
   }
@@ -63,7 +171,7 @@ export class InMemoryFileBackend implements FileBackend {
     return this.rootPresent;
   }
 
-  async loadAll(): Promise<Map<string, StoredFile>> {
+  async loadAll(): Promise<Map<string, StoredEntry>> {
     return this.snapshot();
   }
 
@@ -133,8 +241,8 @@ export class VirtualFolder {
   private readonly onLocalWrite?: (path: string) => void;
   private readonly listeners = new Set<(event: DegisimOlayi) => void>();
   private readonly queues = new Map<string, Promise<void>>();
-  private cache: Map<string, StoredFile> | null = null;
-  private loading: Promise<Map<string, StoredFile>> | null = null;
+  private cache: Map<string, StoredEntry> | null = null;
+  private loading: Promise<Map<string, StoredEntry>> | null = null;
 
   constructor(opts: VirtualFolderOptions) {
     this.backend = opts.backend;
@@ -142,13 +250,20 @@ export class VirtualFolder {
     this.onLocalWrite = opts.onLocalWrite;
   }
 
-  private async ensureLoaded(): Promise<Map<string, StoredFile>> {
+  private async ensureLoaded(): Promise<Map<string, StoredEntry>> {
     if (this.cache) return this.cache;
     if (!this.loading) {
-      this.loading = this.backend.loadAll().then((map) => {
-        this.cache = map;
-        return map;
-      });
+      this.loading = this.backend
+        .loadAll()
+        .then((map) => {
+          this.cache = map;
+          return map;
+        })
+        .catch((err) => {
+          // Reset so the next call retries instead of staying stuck on a failed load.
+          this.loading = null;
+          throw err;
+        });
     }
     return this.loading;
   }
@@ -193,6 +308,9 @@ export class VirtualFolder {
     const map = await this.ensureLoaded();
     const entry = map.get(norm);
     if (!entry) return { veri: null, mtime: null, yol: norm };
+    if (isCorruptEntry(entry)) {
+      throw new Error(`Dosya okunamadı (${norm}): ${entry.corrupt}`);
+    }
     return { veri: cloneJson(entry.content) as T, mtime: entry.mtime, yol: norm };
   }
 
@@ -253,6 +371,13 @@ export class VirtualFolder {
       try {
         const map = await this.ensureLoaded();
         const existing = map.get(norm);
+        if (existing && isCorruptEntry(existing)) {
+          return {
+            ok: false,
+            sebep: "hata",
+            mesaj: `Bozuk dosya üzerine yazılamadı (${norm}): ${existing.corrupt}`,
+          };
+        }
         const diskMtime = existing?.mtime ?? null;
         if (diskMtime !== beklenenMtime) {
           return {
@@ -308,6 +433,9 @@ export class VirtualFolder {
         const map = await this.ensureLoaded();
         const entry = map.get(norm);
         if (!entry) return null;
+        if (isCorruptEntry(entry)) {
+          throw new Error(`Unreadable file (${norm}): ${entry.corrupt}`);
+        }
         return { content: cloneJson(entry.content), version: String(entry.mtime) };
       },
 
