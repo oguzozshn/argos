@@ -1,5 +1,17 @@
 apply plugin: 'com.android.application'
 
+// The phone app carries the desktop app's version: versionName is the
+// package.json version and versionCode is derived from it (1.2.3 -> 10203).
+def argosVersion = new groovy.json.JsonSlurper()
+        .parse(rootProject.file('../../package.json'))
+        .version as String
+def argosVersionCode = argosVersion.tokenize('.').take(3)
+        .inject(0) { code, part -> code * 100 + (part.replaceAll(/\D.*$/, '') as int) }
+
+// Release signing comes only from environment variables; the keystore and its
+// passwords never live in the repository.
+def releaseKeystore = System.getenv('ARGOS_KEYSTORE')
+
 android {
     namespace "com.oguzozsahin.argos"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +19,8 @@ android {
         applicationId "com.oguzozsahin.argos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode argosVersionCode
+        versionName argosVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +28,21 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('ARGOS_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ARGOS_KEY_ALIAS')
+                keyPassword System.getenv('ARGOS_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseKeystore) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

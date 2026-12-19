@@ -17,7 +17,8 @@
     "sync:dev": "wrangler dev -c sync/wrangler.toml",
     "sync:deploy": "wrangler deploy -c sync/wrangler.toml",
     "mobil:build": "vite build -c mobile/vite.config.ts && cd mobile && npx cap sync android",
-    "mobil:android": "cd mobile && npx cap open android"
+    "mobil:android": "cd mobile && npx cap open android",
+    "mobil:apk": "node araclar/mobil-apk.mts"
   },
   "dependencies": {
     "chokidar": "^5.0.0",

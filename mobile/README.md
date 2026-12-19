@@ -65,6 +65,40 @@ To open the Android project in Android Studio instead:
 npm run mobil:android
 ```
 
+## Release APK
+
+`npm run mobil:apk` builds the web bundle, syncs it, runs `gradlew assembleRelease`
+and copies the signed APK to `mobile/release/argos-<version>.apk`.
+
+The app version follows the root `package.json`: `versionName` is the same string and
+`versionCode` is derived from it (`0.4.22` becomes `422`), so every release that bumps the
+desktop version can be installed over the previous one.
+
+Signing comes only from environment variables. The keystore file and its passwords must
+never be committed (`*.jks`, `*.keystore` and `mobile/release/` are ignored).
+
+Create a keystore once and keep it (and its passwords) outside the repository. Losing it
+means future APKs cannot update the installed app:
+
+```powershell
+keytool -genkeypair -v -keystore $HOME\argos-release.jks -alias argos -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then, in the same PowerShell window:
+
+```powershell
+$env:ARGOS_KEYSTORE = "$HOME\argos-release.jks"
+$env:ARGOS_KEYSTORE_PASSWORD = Read-Host "Keystore password"
+$env:ARGOS_KEY_ALIAS = "argos"
+$env:ARGOS_KEY_PASSWORD = Read-Host "Key password"
+npm run mobil:apk
+```
+
+Without these variables `mobil:apk` stops and names the missing ones. A plain
+`gradlew assembleRelease` without them produces an unsigned APK that Android will not install.
+
+Release builds allow HTTPS only; plain HTTP is enabled in the debug manifest alone.
+
 ## Installing on a phone or emulator
 
 Connect an Android phone with USB debugging enabled (or boot an Android emulator), verify `adb devices`, and install:

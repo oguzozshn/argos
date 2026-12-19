@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed icon (Android 13+): the eye with the iris cut out, in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M23,54 A37,37 0 0,1 85,54 A37,37 0 0,1 23,54 Z M43.9,54 a10.1,10.1 0 1,0 20.2,0 a10.1,10.1 0 1,0 -20.2,0 Z" />
+</vector>

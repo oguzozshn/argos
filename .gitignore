@@ -14,3 +14,8 @@ argos.config.local.json
 # Worker: yerel gizli değerler ve wrangler önbelleği
 .dev.vars
 .wrangler/
+
+# Android release signing: keystores and built APKs never go into the repository.
+*.jks
+*.keystore
+mobile/release/
