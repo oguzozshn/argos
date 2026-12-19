@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Argos</string>
+    <string name="title_activity_main">Argos</string>
+    <string name="package_name">com.oguzozsahin.argos</string>
+    <string name="custom_url_scheme">com.oguzozsahin.argos</string>
+</resources>
