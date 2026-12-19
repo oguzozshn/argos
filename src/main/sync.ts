@@ -8,12 +8,13 @@ import {
   SyncError,
   backoffDelayMs,
   type SyncConfig,
+  type SyncCycleOptions,
   type SyncCycleResult,
 } from "../ortak/sync-client";
 import { degisimeAbone } from "./izle";
 import { syncLog } from "./sync-log";
 import { createJsonStateStore, createNodeFileStore } from "./sync-store";
-import { tepsiSyncDurumu } from "./tepsi";
+import { tepsiSyncDurumu, type TepsiSyncEylemi } from "./tepsi";
 import { gizliYolu } from "./todoist";
 import { dataDir } from "./veri";
 import { jsonCoz, tamYol } from "./veri-cekirdek";
@@ -46,13 +47,11 @@ let unsubWatch: (() => void) | null = null;
 let wakeHandler: (() => void) | null = null;
 
 let inFlight = false;
-let runAgain = false;
+let queuedRun: { reason: string; opts?: SyncCycleOptions } | null = null;
 let consecutiveTransientFailures = 0;
 let lastSuccess: Date | null = null;
 /** Tracks whether we already logged that sync settings are absent (log once). */
 let absentLogged = false;
-/** Files whose ops were quarantined on server 400/413 so the tray warning stays visible. */
-const rejectedFiles = new Set<string>();
 
 /** Own writes remembered by relative path -> { mtime written (null if deleted), timestamp }. */
 const ownWrites = new Map<string, { mtime: number | null; at: number }>();
@@ -131,6 +130,7 @@ function isOwnWriteEcho(path: string): boolean {
 
 function formatUserError(e: unknown): string {
   if (e instanceof SyncError) {
+    if (e.code === "root_unavailable") return "veri klasörüne ulaşılamadı";
     if (e.code === "root_changed") return "veri klasörü değişti";
     if (e.code === "mass_delete_blocked") return "çok fazla silme algılandı";
     if (e.code === "network") return "sunucuya ulaşılamadı";
@@ -141,19 +141,22 @@ function formatUserError(e: unknown): string {
 }
 
 function formatTrayWarning(res: SyncCycleResult): string | null {
-  const parts: string[] = [];
-  if (res.skipped.length > 0) {
-    const names = res.skipped.slice(0, 2).map((s) => s.path);
-    const more = res.skipped.length > 2 ? ` +${res.skipped.length - 2}` : "";
-    parts.push(`atlandı: ${names.join(", ")}${more}`);
+  if (res.skipped.length === 0) return null;
+  const names = res.skipped.slice(0, 2).map((s) => s.path);
+  const more = res.skipped.length > 2 ? ` +${res.skipped.length - 2}` : "";
+  return `atlandı: ${names.join(", ")}${more}`;
+}
+
+function haltActionsFor(code: "root_changed" | "mass_delete_blocked"): TepsiSyncEylemi[] {
+  if (code === "mass_delete_blocked") {
+    return [
+      { etiket: "Silmeleri gönder", tikla: () => resumeWith("allow-mass-delete", { allowMassDelete: true }) },
+      { etiket: "Sunucudan geri yükle", tikla: () => resumeWith("restore-from-server", { resetState: true }) },
+    ];
   }
-  if (rejectedFiles.size > 0) {
-    const all = [...rejectedFiles];
-    const names = all.slice(0, 2);
-    const more = all.length > 2 ? ` +${all.length - 2}` : "";
-    parts.push(`reddedildi: ${names.join(", ")}${more}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
+  return [
+    { etiket: "Bu klasörle yeniden eşitle", tikla: () => resumeWith("resync-new-root", { resetState: true }) },
+  ];
 }
 
 function scheduleNextPoll(): void {
@@ -178,25 +181,39 @@ function scheduleDebouncedChange(): void {
   }, DEBOUNCE_MS);
 }
 
-function triggerCycle(reason: string): void {
+function triggerCycle(reason: string, opts?: SyncCycleOptions): void {
   if (!started || !client) return;
   if (inFlight) {
-    runAgain = true;
+    // Preserve explicit recovery flags if a follow-up cycle is already queued.
+    queuedRun = {
+      reason: opts ? reason : (queuedRun?.reason ?? reason),
+      opts: opts ?? queuedRun?.opts,
+    };
     return;
   }
   inFlight = true;
-  void executeCycle(reason).finally(() => {
+  void executeCycle(reason, opts).finally(() => {
     inFlight = false;
-    if (started && runAgain) {
-      runAgain = false;
-      triggerCycle("queued");
+    if (started && queuedRun) {
+      const next = queuedRun;
+      queuedRun = null;
+      triggerCycle(next.reason, next.opts);
     } else {
       scheduleNextPoll();
     }
   });
 }
 
-async function executeCycle(reason: string): Promise<void> {
+function resumeWith(reason: string, opts: SyncCycleOptions): void {
+  syncLog(`user action: ${reason}`);
+  consecutiveTransientFailures = 0;
+  if (!started) {
+    startSync(false);
+  }
+  triggerCycle(reason, opts);
+}
+
+async function executeCycle(reason: string, opts?: SyncCycleOptions): Promise<void> {
   const settings = readSettings();
   if (settings.kind !== "ok") {
     tepsiSyncDurumu(null);
@@ -211,10 +228,9 @@ async function executeCycle(reason: string): Promise<void> {
 
   const startedAt = Date.now();
   try {
-    const res = await client!.sync(settings.config);
+    const res = await client!.sync(settings.config, opts);
     consecutiveTransientFailures = 0;
     lastSuccess = new Date();
-    for (const r of res.rejected) rejectedFiles.add(r.path ?? r.recordId);
     const warning = formatTrayWarning(res);
     tepsiSyncDurumu({
       sonBasarili: lastSuccess,
@@ -248,8 +264,7 @@ async function executeCycle(reason: string): Promise<void> {
   } catch (e) {
     const elapsed = Date.now() - startedAt;
     const msg = errorMessage(e);
-    const shouldHalt = e instanceof SyncError && (e.code === "root_changed" || e.code === "mass_delete_blocked");
-    if (shouldHalt) {
+    if (e instanceof SyncError && (e.code === "root_changed" || e.code === "mass_delete_blocked")) {
       console.error(`[sync] HALTED (${reason}):`, msg);
       syncLog(`${reason}: HALTED (${elapsed} ms) — ${msg}`);
       stopSync();
@@ -258,6 +273,7 @@ async function executeCycle(reason: string): Promise<void> {
         bekleyen: client?.getPendingCount() ?? 0,
         hata: formatUserError(e),
         durdu: true,
+        eylemler: haltActionsFor(e.code),
       });
       return;
     }
@@ -281,22 +297,24 @@ async function executeCycle(reason: string): Promise<void> {
   }
 }
 
-export function startSync(): void {
+export function startSync(runInitial = true): void {
   if (started) return;
   started = true;
   absentLogged = false;
   consecutiveTransientFailures = 0;
-  runAgain = false;
+  queuedRun = null;
 
   const statePath = join(app.getPath("userData"), "sync-state.json");
-  client = new SyncClient({
-    files: createNodeFileStore(() => dataDir(), { onWrite: recordOwnWrite }),
-    state: createJsonStateStore(statePath),
-    fetch: (input, init) => globalThis.fetch(input, init),
-    now: () => Date.now(),
-    newId: () => randomUUID(),
-    getRootId: () => dataDir(),
-  });
+  if (!client) {
+    client = new SyncClient({
+      files: createNodeFileStore(() => dataDir(), { onWrite: recordOwnWrite }),
+      state: createJsonStateStore(statePath),
+      fetch: (input, init) => globalThis.fetch(input, init),
+      now: () => Date.now(),
+      newId: () => randomUUID(),
+      getRootId: () => dataDir(),
+    });
+  }
 
   syncLog(`started — dataDir=${dataDir()}, state=${statePath}`);
 
@@ -313,12 +331,14 @@ export function startSync(): void {
     scheduleDebouncedChange();
   });
 
-  triggerCycle("start");
+  if (runInitial) {
+    triggerCycle("start");
+  }
 }
 
 export function stopSync(): void {
   started = false;
-  runAgain = false;
+  queuedRun = null;
   if (pollTimer) clearTimeout(pollTimer);
   if (debounceTimer) clearTimeout(debounceTimer);
   pollTimer = null;

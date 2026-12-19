@@ -27,12 +27,18 @@ let kisayolAlindi = true;
 /** Telegram eşitlemesinin son hâli; ayar yoksa null ve menüde satır yok. */
 let botDurumu: { tamam: boolean; zaman: Date; hata?: string } | null = null;
 /** Veri eşitlemesinin son hâli; ayar yoksa null ve menüde satır yok. */
+export interface TepsiSyncEylemi {
+  etiket: string;
+  tikla: () => void;
+}
+
 export interface TepsiSyncDurumu {
   sonBasarili: Date | null;
   bekleyen: number;
   hata?: string | null;
   uyari?: string | null;
   durdu?: boolean;
+  eylemler?: TepsiSyncEylemi[];
 }
 let syncDurumu: TepsiSyncDurumu | null = null;
 /** Günlük yedeğin son hâli; henüz denenmediyse null. */
@@ -153,7 +159,13 @@ function syncSatiri(): MenuItemConstructorOptions[] {
     const ek = [bekleyen, syncDurumu.uyari].filter(Boolean).join(" · ");
     label = ek ? `Eşitleme: ${ek}` : "Eşitleme: bekliyor";
   }
-  return [{ label, enabled: false }];
+  const items: MenuItemConstructorOptions[] = [{ label, enabled: false }];
+  if (syncDurumu.eylemler) {
+    for (const e of syncDurumu.eylemler) {
+      items.push({ label: e.etiket, click: e.tikla });
+    }
+  }
+  return items;
 }
 
 function menuKur(): void {

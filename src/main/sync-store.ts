@@ -1,5 +1,5 @@
 // Explicit .ts extensions: this file also runs under plain Node (araclar/sync-client-test.mts).
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { JsonValue } from "../ortak/sync-protocol.ts";
 import { isSyncedPath } from "../ortak/sync-mapping.ts";
@@ -56,6 +56,14 @@ export function createNodeFileStore(
   const getRoot = typeof root === "function" ? root : () => root;
 
   return {
+    async exists(): Promise<boolean> {
+      try {
+        return (await stat(getRoot())).isDirectory();
+      } catch {
+        return false;
+      }
+    },
+
     async list(): Promise<string[]> {
       const rootDir = getRoot();
       const files: string[] = [];

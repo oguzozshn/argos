@@ -55,6 +55,13 @@ export type FileDeleteResult =
   | { ok: false; conflict: false; error: string };
 
 export interface FileStore {
+  /**
+   * Optional check for whether the backing data root currently exists.
+   * When it returns false, the cycle fails with a retryable `root_unavailable`
+   * error rather than halting with `root_changed` (e.g. when a config lock at
+   * startup temporarily falls back to a non-existent default path).
+   */
+  exists?(): Promise<boolean>;
   /** Lists all synced relative file paths (`/`-separated). */
   list(): Promise<string[]>;
   /** Reads one file with its version token, or returns null when absent. */
@@ -71,6 +78,12 @@ export interface FileStore {
   delete(path: string, expectedVersion: string): Promise<FileDeleteResult>;
 }
 
+export interface QuarantinedFile {
+  /** Disk version token when the file's op was rejected; cleared once the file changes on disk. */
+  version: string;
+  reason: string;
+}
+
 export interface SyncState {
   version: 1;
   /** True once initial seed or state bootstrap has completed. */
@@ -85,6 +98,12 @@ export interface SyncState {
   outbox: OpInput[];
   /** Last applied seq. */
   cursor: number;
+  /**
+   * Files whose ops were rejected by the server with 400/413 and quarantined out
+   * of `outbox`. Kept skipped while unchanged on disk so subsequent cycles never
+   * overwrite the local edit with the server's older copy.
+   */
+  quarantined?: Record<string, QuarantinedFile>;
 }
 
 export interface StateStore {
@@ -95,6 +114,18 @@ export interface StateStore {
 export interface SyncConfig {
   url: string;
   token: string;
+}
+
+export interface SyncCycleOptions {
+  /** Allow a cycle that exceeds the mass-deletion threshold once ("Silmeleri gönder"). */
+  allowMassDelete?: boolean;
+  /**
+   * Reset client state (`base`, `server`, `cursor`, `dataRoot`, `quarantined`)
+   * and run the first-run merge, which deletes nothing — while preserving and
+   * pushing any unpushed ops already in `outbox` first. Used for "Sunucudan geri
+   * yükle" and "Bu klasörle yeniden eşitle".
+   */
+  resetState?: boolean;
 }
 
 export interface WhoamiResponse {
@@ -141,8 +172,8 @@ export interface SyncClientDeps {
   newId: () => string;
   /**
    * Returns the resolved identifier of the current data folder (e.g. `dataDir()`
-   * on desktop). Persisted in `SyncState.dataRoot`; if it changes, sync halts
-   * instead of diffing a different folder against `base`.
+   * on desktop). Persisted in `SyncState.dataRoot`; if it changes to another
+   * existing folder, sync halts instead of diffing that folder against `base`.
    */
   getRootId?: () => string;
   /** Guard thresholds against accidental mass deletions. */
@@ -176,7 +207,7 @@ export interface SyncCycleResult {
   written: string[];
   deleted: string[];
   conflicts: string[];
-  /** Files skipped this cycle (read/parse error or `validateOp` refusal). */
+  /** Files skipped this cycle (read/parse error, `validateOp` refusal, or server 4xx quarantine). */
   skipped: SkippedFile[];
   /** Single ops rejected with 400/413 by the server and quarantined out of the outbox. */
   rejected: RejectedOp[];
@@ -189,13 +220,14 @@ export type SyncClientErrorCode =
   | "network"
   | "invalid_response"
   | "protocol_mismatch"
+  | "root_unavailable"
   | "root_changed"
   | "mass_delete_blocked";
 
 export class SyncError extends Error {
   readonly status: number | null;
   readonly code: SyncClientErrorCode;
-  /** True for network failures and 5xx responses, where exponential back-off applies. */
+  /** True for network failures, 5xx responses, and missing roots, where back-off retries apply. */
   readonly retryable: boolean;
 
   constructor(
@@ -249,7 +281,7 @@ export function nextPushBatch(
 
 /**
  * Computes exponential back-off delay for consecutive transient failures
- * (network errors and 5xx), starting at 30 s and capped at 10 min.
+ * (network errors, 5xx, unavailable root), starting at 30 s and capped at 10 min.
  */
 export function backoffDelayMs(consecutiveFailures: number, baseMs = 30_000, capMs = 10 * 60_000): number {
   if (consecutiveFailures <= 0) return baseMs;
@@ -263,6 +295,17 @@ function cloneBase(records: Record<string, MappedRecord>): Record<string, Mapped
   const out: Record<string, MappedRecord> = {};
   for (const [k, rec] of Object.entries(records)) {
     out[k] = { collection: rec.collection, recordId: rec.recordId, body: cloneJson(rec.body) };
+  }
+  return out;
+}
+
+/** Extracts all records belonging to `filePath` from `records`. */
+function recordsForPath(records: Record<string, MappedRecord>, filePath: string): Record<string, MappedRecord> {
+  const out: Record<string, MappedRecord> = {};
+  for (const [k, rec] of Object.entries(records)) {
+    if (recordFilePath(rec.collection, rec.recordId) === filePath) {
+      out[k] = { collection: rec.collection, recordId: rec.recordId, body: cloneJson(rec.body) };
+    }
   }
   return out;
 }
@@ -396,8 +439,8 @@ export class SyncClient {
    * Rejects with `SyncError` (or a storage error) on failure, while keeping the
    * internal queue healthy for subsequent calls.
    */
-  sync(config: SyncConfig): Promise<SyncCycleResult> {
-    const run = this.queue.then(() => this.runCycle(config));
+  sync(config: SyncConfig, opts?: SyncCycleOptions): Promise<SyncCycleResult> {
+    const run = this.queue.then(() => this.runCycle(config, opts));
     // Never leave the serialization chain rejected.
     this.queue = run.then(
       () => undefined,
@@ -411,6 +454,12 @@ export class SyncClient {
     await this.deps.state.save(state);
   }
 
+  /**
+   * Guards against accidental mass deletion (e.g. OneDrive briefly emptying a
+   * folder). Note: this counts whole-file deletions only; a single file that
+   * loses most of its split-array items (for example an older version restored
+   * over one file) is not caught here.
+   */
   private checkMassDeletion(base: Record<string, MappedRecord>, ops: OpInput[]): void {
     const maxRatio = this.deps.massDeleteGuard?.maxRatio ?? DEFAULT_MAX_DELETE_RATIO;
     const maxFiles = this.deps.massDeleteGuard?.maxFiles ?? DEFAULT_MAX_DELETE_FILES;
@@ -525,7 +574,19 @@ export class SyncClient {
     versions: Map<string, string>;
     diskRecords: Record<string, MappedRecord>;
   }> {
-    const rawPaths = await this.deps.files.list();
+    let rawPaths: string[];
+    try {
+      rawPaths = await this.deps.files.list();
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code === "ENOENT") {
+        throw new SyncError("Data folder does not exist on disk", {
+          status: null,
+          code: "root_unavailable",
+          retryable: true,
+        });
+      }
+      throw e;
+    }
     const paths = rawPaths.filter(isSyncedPath).sort(compareCodeUnits);
     const diskFiles: Record<string, JsonValue> = {};
     const versions = new Map<string, string>();
@@ -582,12 +643,20 @@ export class SyncClient {
    * If the server rejects a batch with 400 or 413 despite local `validateOp`,
    * a multi-op batch is bisected so valid ops still go through, and a single
    * offending op is quarantined out of the outbox and reported in `rejected` so
-   * it cannot stall sync permanently. Auth/endpoint errors (401/404) and
-   * transient errors (5xx/network) keep the outbox untouched and throw.
+   * it cannot stall sync permanently. When a single op is quarantined, its file
+   * is added to `skipped` and `state.quarantined` (and its `base` restored to
+   * `prevBase` if provided) so neither this cycle nor the next overwrites the
+   * user's local edit with the server's older record. Auth/endpoint errors
+   * (401/404) and transient errors (5xx/network) keep the outbox untouched and throw.
    */
   private async pushOutbox(
     config: SyncConfig,
     state: SyncState,
+    ctx?: {
+      versions: Map<string, string>;
+      skipped: Map<string, string>;
+      prevBase?: Record<string, MappedRecord>;
+    },
   ): Promise<{ pushed: number; rejected: RejectedOp[] }> {
     let pushed = 0;
     const rejected: RejectedOp[] = [];
@@ -627,15 +696,27 @@ export class SyncClient {
 
         // Single op rejected by the server: quarantine it out of the outbox and move on.
         const bad = batch[0]!;
+        const filePath = recordFilePath(bad.collection, bad.recordId);
         state.outbox = state.outbox.filter((op) => op.opId !== bad.opId);
         rejected.push({
           opId: bad.opId,
           collection: bad.collection,
           recordId: bad.recordId,
-          path: recordFilePath(bad.collection, bad.recordId),
+          path: filePath,
           kind: bad.kind,
           reason: e.message,
         });
+        if (filePath && ctx) {
+          ctx.skipped.set(filePath, e.message);
+          if (ctx.prevBase) {
+            replaceFileInBase(state.base, filePath, recordsForPath(ctx.prevBase, filePath));
+          }
+          const diskVersion = ctx.versions.get(filePath);
+          if (diskVersion !== undefined) {
+            state.quarantined = state.quarantined ?? {};
+            state.quarantined[filePath] = { version: diskVersion, reason: e.message };
+          }
+        }
         maxOps = LIMITS.opsPerPush;
         await this.saveState(state);
       }
@@ -715,7 +796,7 @@ export class SyncClient {
     let baseChanged = false;
 
     for (const path of allPaths) {
-      // Never write or delete a file that was skipped (corrupt or failed validation).
+      // Never write or delete a file that was skipped (corrupt, invalid, or quarantined).
       if (skipped.has(path)) continue;
 
       const hasDisk = Object.prototype.hasOwnProperty.call(diskFiles, path);
@@ -764,12 +845,37 @@ export class SyncClient {
     return { written, deleted, conflicts };
   }
 
-  private async runCycle(config: SyncConfig): Promise<SyncCycleResult> {
-    const loaded = await this.deps.state.load();
+  private async runCycle(config: SyncConfig, opts: SyncCycleOptions = {}): Promise<SyncCycleResult> {
+    let loaded = await this.deps.state.load();
     if (loaded) this.pendingCount = loaded.outbox.length;
 
     const currentRoot = this.deps.getRootId?.();
-    if (
+
+    // Verify the data root exists on disk BEFORE comparing against `dataRoot`.
+    // Right after an update, config read failures can make `dataDir()` fall back
+    // to a non-existent default path; that must retry transiently, never halt.
+    if (this.deps.files.exists && !(await this.deps.files.exists())) {
+      throw new SyncError(
+        currentRoot ? `Data folder does not exist: "${currentRoot}"` : "Data folder does not exist",
+        { status: null, code: "root_unavailable", retryable: true },
+      );
+    }
+
+    if (opts.resetState) {
+      // Reset state for a clean first-run merge while preserving any unpushed ops
+      // in `outbox` so they are pushed before bootstrapping.
+      const reset: SyncState = {
+        version: 1,
+        initialized: false,
+        ...(currentRoot !== undefined ? { dataRoot: currentRoot } : {}),
+        base: {},
+        server: {},
+        outbox: loaded?.outbox ? [...loaded.outbox] : [],
+        cursor: 0,
+      };
+      await this.saveState(reset);
+      loaded = reset;
+    } else if (
       loaded &&
       loaded.initialized &&
       currentRoot !== undefined &&
@@ -796,7 +902,14 @@ export class SyncClient {
     let rejected: RejectedOp[] = [];
 
     if (!loaded || !loaded.initialized) {
-      // First run (no state).
+      // First run (or recovery after resetState).
+      // Push any preserved outbox ops first so unpushed edits are never lost.
+      if (loaded && loaded.outbox.length > 0) {
+        const prePush = await this.pushOutbox(config, loaded, { versions, skipped });
+        pushed += prePush.pushed;
+        rejected = [...rejected, ...prePush.rejected];
+      }
+
       const whoami = await this.requestJson<WhoamiResponse>(config, "/v1/whoami");
       if (whoami.protocol !== SYNC_PROTOCOL_VERSION) {
         throw new SyncError(
@@ -808,10 +921,11 @@ export class SyncClient {
       if (whoami.head === 0) {
         // Seed: push every valid local record as a put, in batches, then pull normally.
         bootstrapped = "seed";
-        const rawSeedOps: OpInput[] = Object.keys(diskRecords)
+        const activeDisk = excludeSkipped(diskRecords, skipped);
+        const rawSeedOps: OpInput[] = Object.keys(activeDisk)
           .sort(compareCodeUnits)
           .map((k) => {
-            const rec = diskRecords[k]!;
+            const rec = activeDisk[k]!;
             return {
               opId: this.deps.newId(),
               collection: rec.collection,
@@ -831,12 +945,13 @@ export class SyncClient {
           server: {},
           outbox: seedOps,
           cursor: 0,
+          ...(loaded?.quarantined ? { quarantined: loaded.quarantined } : {}),
         };
         await this.saveState(state);
 
-        const pushRes = await this.pushOutbox(config, state);
-        pushed = pushRes.pushed;
-        rejected = pushRes.rejected;
+        const pushRes = await this.pushOutbox(config, state, { versions, skipped, prevBase: {} });
+        pushed += pushRes.pushed;
+        rejected = [...rejected, ...pushRes.rejected];
         const pullRes = await this.pullInto(config, state, { persist: true });
         pulled = pullRes.pulled;
         resynced = pullRes.resynced;
@@ -854,16 +969,18 @@ export class SyncClient {
           server: snap.server,
           outbox: [],
           cursor: snap.cursor,
+          ...(loaded?.quarantined ? { quarantined: loaded.quarantined } : {}),
         };
         const initialPull = await this.pullInto(config, state, { persist: false });
         pulled += initialPull.pulled;
         resynced = initialPull.resynced;
 
+        const activeDisk = excludeSkipped(diskRecords, skipped);
         const rawDiskOnlyOps: OpInput[] = [];
-        for (const k of Object.keys(diskRecords).sort(compareCodeUnits)) {
+        for (const k of Object.keys(activeDisk).sort(compareCodeUnits)) {
           const remote = state.server[k];
           if (!remote || remote.deleted) {
-            const rec = diskRecords[k]!;
+            const rec = activeDisk[k]!;
             rawDiskOnlyOps.push({
               opId: this.deps.newId(),
               collection: rec.collection,
@@ -882,9 +999,9 @@ export class SyncClient {
         await this.saveState(state);
 
         if (state.outbox.length > 0) {
-          const pushRes = await this.pushOutbox(config, state);
-          pushed = pushRes.pushed;
-          rejected = pushRes.rejected;
+          const pushRes = await this.pushOutbox(config, state, { versions, skipped, prevBase: {} });
+          pushed += pushRes.pushed;
+          rejected = [...rejected, ...pushRes.rejected];
           const afterPushPull = await this.pullInto(config, state, { persist: true });
           pulled += afterPushPull.pulled;
           resynced = resynced || afterPushPull.resynced;
@@ -892,22 +1009,44 @@ export class SyncClient {
       }
     } else {
       state = loaded;
-      let rootRecorded = false;
+      let stateMetaChanged = false;
       if (currentRoot !== undefined && state.dataRoot === undefined) {
         state.dataRoot = currentRoot;
-        rootRecorded = true;
+        stateMetaChanged = true;
+      }
+
+      // Re-check previously quarantined files: keep them skipped while unchanged
+      // on disk so Step 6 never overwrites the local edit with the server's old
+      // copy; un-quarantine once the file changes or is removed on disk.
+      if (state.quarantined) {
+        for (const [qPath, q] of Object.entries(state.quarantined)) {
+          const curVer = versions.get(qPath);
+          if (curVer !== undefined && curVer === q.version) {
+            if (!skipped.has(qPath)) skipped.set(qPath, q.reason);
+          } else {
+            delete state.quarantined[qPath];
+            stateMetaChanged = true;
+          }
+        }
+        if (Object.keys(state.quarantined).length === 0) {
+          delete state.quarantined;
+        }
       }
 
       // Step 2: Capture diff(base, D) -> ops, validate, check mass-delete guard,
       // append to outbox, persist, and update base for non-skipped files.
       // Never diff against server or T — only against base.
+      const prevBaseSnapshot = cloneBase(state.base);
       const baseForDiff = excludeSkipped(state.base, skipped);
-      const rawOps = diffRecords(baseForDiff, diskRecords, this.deps.newId, clientTime);
+      const diskForDiff = excludeSkipped(diskRecords, skipped);
+      const rawOps = diffRecords(baseForDiff, diskForDiff, this.deps.newId, clientTime);
       const newOps = filterValidOps(rawOps, skipped);
-      this.checkMassDeletion(state.base, newOps);
+      if (!opts.allowMassDelete) {
+        this.checkMassDeletion(state.base, newOps);
+      }
 
       captured = newOps.length;
-      if (newOps.length > 0 || rootRecorded) {
+      if (newOps.length > 0 || stateMetaChanged) {
         if (newOps.length > 0) {
           state.outbox = [...state.outbox, ...newOps];
           state.base = mergeBaseKeepingSkipped(state.base, diskRecords, skipped);
@@ -916,7 +1055,11 @@ export class SyncClient {
       }
 
       // Step 3: Push outbox in batches (quarantining any single 400/413 op).
-      const pushRes = await this.pushOutbox(config, state);
+      const pushRes = await this.pushOutbox(config, state, {
+        versions,
+        skipped,
+        prevBase: prevBaseSnapshot,
+      });
       pushed = pushRes.pushed;
       rejected = pushRes.rejected;
 
