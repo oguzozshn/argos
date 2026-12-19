@@ -22,6 +22,8 @@ export interface PhoneBridgeDeps {
   notify?: (title: string, body: string) => Promise<void>;
   /** Native status bar theme sync (Capacitor StatusBar on Android). */
   applyTheme?: (theme: "acik" | "koyu") => Promise<void>;
+  /** Hands a generated file to the Android share sheet. */
+  shareFile?: (name: string, content: string, mime: string) => Promise<void>;
 }
 
 const noop = (): void => undefined;
@@ -44,6 +46,8 @@ export function createPhoneBridge(deps: PhoneBridgeDeps): ArgosApi {
 
     // Desktop-only: phone uses its internal virtual data folder.
     klasorSec: async () => null,
+
+    ...(deps.shareFile ? { dosyaPaylas: deps.shareFile } : {}),
 
     // On phone, open the settings screen so the user can enter/change their Todoist token.
     gizliSec: async () => {

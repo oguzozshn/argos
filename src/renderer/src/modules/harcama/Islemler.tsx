@@ -4,7 +4,8 @@ import { donemIceren, donemIcerir, donemKaydir, donemEtiketi } from "@ortak/done
 import { paraIsaretli, paraMetni } from "@ortak/para";
 import { csvUret, donemIslemleri, ODEME_ADLARI, type Islem, type Tur } from "@ortak/harcama";
 import { BosDurum, Dugme, EkranBasi, Giris, Kart, Yuklenirken } from "@/ui/bilesenler";
-import { silVeBildir } from "@/ui/toast";
+import { bildir, silVeBildir } from "@/ui/toast";
+import { dosyaVer } from "@/veri/kanca";
 import { useDonemKaydirmasi, useHarcama } from "./kanca";
 import { bosIslem, hesapSirasi, karsiTaraflar, kategoriSirasi, kisaTarih } from "./tipler";
 import { DonemGezinti } from "./parcalar/DonemGezinti";
@@ -62,12 +63,9 @@ export function Islemler() {
    */
   const disaAktar = () => {
     const icerik = "﻿" + csvUret(gorunen, tanimlar.kategoriler, tanimlar.hesaplar);
-    const adres = URL.createObjectURL(new Blob([icerik], { type: "text/csv;charset=utf-8" }));
-    const bag = document.createElement("a");
-    bag.href = adres;
-    bag.download = `harcama-${donem.bas}.csv`;
-    bag.click();
-    URL.revokeObjectURL(adres);
+    void dosyaVer(`harcama-${donem.bas}.csv`, icerik, "text/csv;charset=utf-8").catch((e: unknown) =>
+      bildir({ metin: `Dışa aktarılamadı: ${e instanceof Error ? e.message : String(e)}`, tur: "hata" }),
+    );
   };
 
   const sil = (islem: Islem) =>

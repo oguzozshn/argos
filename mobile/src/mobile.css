@@ -56,8 +56,10 @@
   top: calc(env(safe-area-inset-top, 0px) + 6px);
   right: 8px;
   z-index: 45;
-  width: 40px;
+  min-width: 40px;
   height: 40px;
+  padding: 0 10px;
+  gap: 6px;
   border-radius: var(--r-tam);
   border: 1px solid var(--cizgi);
   background: var(--kart);
@@ -72,6 +74,17 @@
 .m-header-sync-warn {
   border-color: var(--uyari);
   color: var(--uyari);
+}
+
+.m-header-sync-error {
+  border-color: var(--hata);
+  color: var(--hata);
+}
+
+.m-header-sync-text {
+  font-size: var(--y5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .m-dot {

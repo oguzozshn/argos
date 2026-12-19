@@ -23,6 +23,32 @@ export function kopru(): ArgosApi | null {
 /** Köprü oturum boyunca ya vardır ya yoktur; her çağrıda sorgulamaya gerek yok. */
 export const KOPRU_VAR = kopru() !== null;
 
+/**
+ * True inside the Android app. Read at render time, not at import: the phone
+ * marks the document (`data-platform="mobile"`) after its imports have run.
+ */
+export function mobilMi(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.platform === "mobile";
+}
+
+/**
+ * Saves a generated file for the user: the phone opens the share sheet, the
+ * desktop downloads it (a link click does nothing in the Android web view).
+ */
+export async function dosyaVer(ad: string, icerik: string, tur: string): Promise<void> {
+  const k = kopru();
+  if (k?.dosyaPaylas) {
+    await k.dosyaPaylas(ad, icerik, tur);
+    return;
+  }
+  const adres = URL.createObjectURL(new Blob([icerik], { type: tur }));
+  const bag = document.createElement("a");
+  bag.href = adres;
+  bag.download = ad;
+  bag.click();
+  URL.revokeObjectURL(adres);
+}
+
 const KOPRU_YOK = "Uygulama köprüsü yüklenmedi — veri okunamıyor.";
 
 export interface DosyaDurumu<T> {

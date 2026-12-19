@@ -11,6 +11,7 @@ import {
   installNativeTodoistFetch,
   nativeFetchLike,
   notifyLocal,
+  shareGeneratedFile,
 } from "./capacitor-backends";
 import { createPhoneBridge } from "./phone-bridge";
 import { PhoneSyncController } from "./phone-sync";
@@ -60,6 +61,7 @@ window.argos = createPhoneBridge({
   todoist,
   openSettings: () => openSettingsCallback(),
   notify: notifyLocal,
+  shareFile: shareGeneratedFile,
   applyTheme: applyStatusBarTheme,
 });
 

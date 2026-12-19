@@ -3,7 +3,7 @@ import { AlertTriangle, CalendarClock, Check, CornerDownLeft, Inbox } from "luci
 import type { TodoistGorev } from "@ortak/tipler";
 import { hizliMetniCevir, tarihMetniTurkce } from "@ortak/todoist-tarih";
 import { cozulmusTema } from "@/ui/tema";
-import { kopru } from "@/veri/kanca";
+import { kopru, mobilMi } from "@/veri/kanca";
 import s from "./hizliYakala.module.css";
 
 /**
@@ -93,7 +93,9 @@ export function HizliYakala() {
       setDurum({
         tur: "hata",
         mesaj: /anahtar/i.test(mesaj)
-          ? `${mesaj} — Argos'ta Yapılacaklar ekranından anahtar dosyasını seç.`
+          ? mobilMi()
+            ? `${mesaj} — Todoist anahtarını Ayarlar'da gir.`
+            : `${mesaj} — Argos'ta Yapılacaklar ekranından anahtar dosyasını seç.`
           : mesaj,
       });
     }

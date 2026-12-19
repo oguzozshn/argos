@@ -1,16 +1,41 @@
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { CloudOff, Home, Menu, RefreshCw, Settings, X } from "lucide-react";
+import { AlertTriangle, Cloud, CloudOff, Home, Menu, PauseCircle, RefreshCw, Settings, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { moduller } from "@/modules";
-import type { PhoneSyncStatus } from "./phone-sync";
+import { OFFLINE_MESSAGE, type PhoneSyncStatus } from "./phone-sync";
 
 interface MobileShellProps {
   syncStatus: PhoneSyncStatus;
   settingsOpen: boolean;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
+}
+
+/** What the header pill says: syncing, stopped (halt), offline, error, or synced at a time. */
+export function describeSync(st: PhoneSyncStatus): {
+  Icon: LucideIcon;
+  text: string;
+  label: string;
+  tone: "ok" | "warn" | "error";
+} {
+  const time = st.lastSyncAt
+    ? new Date(st.lastSyncAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
+    : "";
+  if (st.syncing) return { Icon: RefreshCw, text: time, label: "Eşitleniyor", tone: "ok" };
+  if (st.halted) return { Icon: PauseCircle, text: "Durdu", label: "Eşitleme durduruldu", tone: "error" };
+  if (!st.configured) return { Icon: Settings, text: "", label: "Eşitleme ayarlanmadı", tone: "warn" };
+  if (st.error === OFFLINE_MESSAGE) {
+    return { Icon: CloudOff, text: time, label: time ? `Çevrimdışı — son eşitleme ${time}` : "Çevrimdışı", tone: "warn" };
+  }
+  if (st.error) return { Icon: AlertTriangle, text: time, label: `Eşitleme hatası: ${st.error}`, tone: "error" };
+  return {
+    Icon: Cloud,
+    text: time,
+    label: time ? `Eşitlendi ${time}` : "Henüz eşitlenmedi",
+    tone: "ok",
+  };
 }
 
 /** Main modules pinned directly in the 5-item bottom bar; remaining modules live in "Daha fazla". */
@@ -41,6 +66,7 @@ export function MobileShell({
     Boolean(syncStatus.halted) ||
     syncStatus.skipped.length > 0 ||
     syncStatus.pendingOutbox > 0;
+  const sync = describeSync(syncStatus);
 
   // Keep latest UI state in refs for Capacitor's native backButton listener.
   const stateRef = useRef({ pathname, moreOpen, settingsOpen });
@@ -88,22 +114,23 @@ export function MobileShell({
 
   return (
     <>
-      {/* Floating settings & sync status button pinned into the mobile top header right slot */}
+      {/* Sync status pill pinned into the mobile top header right slot; opens settings. */}
       <button
         type="button"
-        className={hasSyncAttention ? "m-header-sync m-header-sync-warn" : "m-header-sync"}
+        className={
+          sync.tone === "error"
+            ? "m-header-sync m-header-sync-error"
+            : sync.tone === "warn"
+              ? "m-header-sync m-header-sync-warn"
+              : "m-header-sync"
+        }
         onClick={onOpenSettings}
-        aria-label="Ayarlar ve eşitleme"
-        title="Ayarlar ve eşitleme"
+        aria-label={`${sync.label} — Ayarlar ve eşitleme`}
+        title={sync.label}
       >
-        {syncStatus.syncing ? (
-          <RefreshCw size={18} className="m-spin" />
-        ) : syncStatus.error || syncStatus.halted ? (
-          <CloudOff size={18} />
-        ) : (
-          <Settings size={18} />
-        )}
-        {hasSyncAttention && <span className="m-dot" aria-hidden="true" />}
+        <sync.Icon size={18} className={syncStatus.syncing ? "m-spin" : undefined} />
+        {sync.text && <span className="m-header-sync-text">{sync.text}</span>}
+        {hasSyncAttention && sync.tone === "ok" && <span className="m-dot" aria-hidden="true" />}
       </button>
 
       {/* Sub-route pill bar for multi-screen modules (Asistan, Harcama, Programlar) */}

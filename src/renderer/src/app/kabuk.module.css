@@ -317,7 +317,8 @@
 }
 
 :global(:root[data-platform="mobile"]) .baslikCubugu {
-  padding: env(safe-area-inset-top, 0px) 56px 0 var(--b4);
+  /* Room for the phone's sync pill (icon + last sync time). */
+  padding: env(safe-area-inset-top, 0px) 104px 0 var(--b4);
   -webkit-app-region: no-drag;
 }
 

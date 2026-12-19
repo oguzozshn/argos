@@ -132,12 +132,15 @@ export async function clearCredentials(secrets: SecureStore): Promise<void> {
   ]);
 }
 
+/** The status error when the server could not be reached; the header shows it as offline. */
+export const OFFLINE_MESSAGE = "Sunucuya ulaşılamadı";
+
 function formatSyncError(e: unknown): string {
   if (e instanceof SyncError) {
     if (e.code === "root_unavailable") return "Veri klasörüne ulaşılamadı";
     if (e.code === "root_changed") return "Veri klasörü değişti";
     if (e.code === "mass_delete_blocked") return "Çok fazla silme algılandı";
-    if (e.code === "network") return "Sunucuya ulaşılamadı";
+    if (e.code === "network") return OFFLINE_MESSAGE;
     if (e.status === 401 || e.code === "unauthorized") return "Yetki hatası (401) — anahtarı kontrol et";
     if (e.status !== null) return `Sunucu hatası (${e.status})`;
   }

@@ -139,6 +139,11 @@ export interface ArgosApi {
    */
   klasorSec(): Promise<Ortam | null>;
   /**
+   * Hands a generated file (e.g. a CSV export) to the system share sheet.
+   * Only the phone has it: on the desktop the renderer downloads the file.
+   */
+  dosyaPaylas?(ad: string, icerik: string, tur: string): Promise<void>;
+  /**
    * Todoist anahtar dosyasını kullanıcıya seçtirir ve yolu kalıcı ayara
    * yazar. İptal edilirse null döner. Anahtarın kendisi arayüze inmez —
    * dönen yalnızca durum.

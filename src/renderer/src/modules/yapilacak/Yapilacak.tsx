@@ -4,7 +4,7 @@ import type { TaskList } from "@ortak/task";
 import { groupByDate } from "@ortak/task-dates";
 import { Kisayollar } from "@/ui/Kisayollar";
 import { BosDurum, Dugme, EkranBasi, Kart, Yuklenirken } from "@/ui/bilesenler";
-import { kopru } from "@/veri/kanca";
+import { kopru, mobilMi } from "@/veri/kanca";
 import { Composer } from "@/ui/gorev/Composer";
 import { ListSidebar } from "./ListSidebar";
 import { TaskModal } from "@/ui/gorev/TaskModal";
@@ -140,9 +140,11 @@ function TodoistNotice({ board }: { board: TaskBoard }) {
       <div className={s.notice}>
         <KeyRound size={15} />
         <span>
-          Todoist anahtarı bulunamadı — Todoist projeleri gösterilmiyor. Aranan yer: {board.keyPath || "gizli.json"}
+          {mobilMi()
+            ? "Todoist anahtarı yok — Todoist projeleri gösterilmiyor. Anahtarı Ayarlar'da gir."
+            : `Todoist anahtarı bulunamadı — Todoist projeleri gösterilmiyor. Aranan yer: ${board.keyPath || "gizli.json"}`}
         </span>
-        <Dugme onClick={() => void chooseKey()}>Dosya seç</Dugme>
+        <Dugme onClick={() => void chooseKey()}>{mobilMi() ? "Ayarlar'ı aç" : "Dosya seç"}</Dugme>
       </div>
     );
   }
@@ -153,7 +155,7 @@ function TodoistNotice({ board }: { board: TaskBoard }) {
         <span>Todoist'e ulaşılamadı: {board.error}</span>
         <Dugme onClick={() => void board.reload()}>Yeniden dene</Dugme>
         <Dugme tur="sade" onClick={() => void chooseKey()}>
-          Anahtar dosyasını değiştir
+          {mobilMi() ? "Anahtarı değiştir" : "Anahtar dosyasını değiştir"}
         </Dugme>
       </div>
     );
