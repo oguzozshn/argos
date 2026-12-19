@@ -224,11 +224,22 @@ export type SyncClientErrorCode =
   | "root_changed"
   | "mass_delete_blocked";
 
+export interface SyncHaltDetails {
+  /** For `mass_delete_blocked`: sorted relative paths of the files that would be deleted. */
+  blockedPaths?: string[];
+  /** For `root_changed`: previous synced data folder path. */
+  previousRoot?: string;
+  /** For `root_changed`: newly resolved data folder path. */
+  currentRoot?: string;
+}
+
 export class SyncError extends Error {
   readonly status: number | null;
   readonly code: SyncClientErrorCode;
   /** True for network failures, 5xx responses, and missing roots, where back-off retries apply. */
   readonly retryable: boolean;
+  /** Structured context for halt errors (`mass_delete_blocked`, `root_changed`). */
+  readonly details?: SyncHaltDetails;
 
   constructor(
     message: string,
@@ -236,6 +247,7 @@ export class SyncError extends Error {
       status: number | null;
       code: SyncClientErrorCode;
       retryable: boolean;
+      details?: SyncHaltDetails;
     },
   ) {
     super(message);
@@ -243,6 +255,7 @@ export class SyncError extends Error {
     this.status = opts.status;
     this.code = opts.code;
     this.retryable = opts.retryable;
+    if (opts.details) this.details = opts.details;
   }
 }
 
@@ -471,19 +484,28 @@ export class SyncClient {
     }
     if (baseFiles === 0) return;
 
-    let deletedFiles = 0;
+    const deletedPaths: string[] = [];
     for (const op of ops) {
-      if (op.collection === FILE_COLLECTION && op.kind === "delete") deletedFiles++;
+      if (op.collection === FILE_COLLECTION && op.kind === "delete") {
+        deletedPaths.push(op.recordId);
+      }
     }
+    const deletedFiles = deletedPaths.length;
     if (deletedFiles === 0) return;
 
     const overCount = deletedFiles > maxFiles;
     const overRatio = deletedFiles >= minDeleted && deletedFiles / baseFiles > maxRatio;
     if (overCount || overRatio) {
+      deletedPaths.sort(compareCodeUnits);
       const pct = Math.round((deletedFiles / baseFiles) * 100);
       throw new SyncError(
         `Blocked mass deletion: ${deletedFiles} of ${baseFiles} files (${pct}%) disappeared in one cycle`,
-        { status: null, code: "mass_delete_blocked", retryable: false },
+        {
+          status: null,
+          code: "mass_delete_blocked",
+          retryable: false,
+          details: { blockedPaths: deletedPaths },
+        },
       );
     }
   }
@@ -884,7 +906,12 @@ export class SyncClient {
     ) {
       throw new SyncError(
         `Data folder changed from "${loaded.dataRoot}" to "${currentRoot}"`,
-        { status: null, code: "root_changed", retryable: false },
+        {
+          status: null,
+          code: "root_changed",
+          retryable: false,
+          details: { previousRoot: loaded.dataRoot, currentRoot },
+        },
       );
     }
 

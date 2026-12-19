@@ -1,4 +1,4 @@
-import { app, powerMonitor } from "electron";
+import { app, dialog, powerMonitor } from "electron";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   type SyncConfig,
   type SyncCycleOptions,
   type SyncCycleResult,
+  type SyncHaltDetails,
 } from "../ortak/sync-client";
 import { degisimeAbone } from "./izle";
 import { syncLog } from "./sync-log";
@@ -48,6 +49,7 @@ let wakeHandler: (() => void) | null = null;
 
 let inFlight = false;
 let queuedRun: { reason: string; opts?: SyncCycleOptions } | null = null;
+let confirmingDialog = false;
 let consecutiveTransientFailures = 0;
 let lastSuccess: Date | null = null;
 /** Tracks whether we already logged that sync settings are absent (log once). */
@@ -147,15 +149,80 @@ function formatTrayWarning(res: SyncCycleResult): string | null {
   return `atlandı: ${names.join(", ")}${more}`;
 }
 
-function haltActionsFor(code: "root_changed" | "mass_delete_blocked"): TepsiSyncEylemi[] {
+const MAX_DIALOG_PATHS = 10;
+
+function formatBlockedPathsList(paths: string[]): string {
+  const shown = paths.slice(0, MAX_DIALOG_PATHS).map((p) => `• ${p}`);
+  const rest = paths.length - shown.length;
+  if (rest > 0) shown.push(`ve ${rest} dosya daha`);
+  return shown.join("\n");
+}
+
+async function confirmMassDelete(paths: string[]): Promise<void> {
+  if (confirmingDialog) return;
+  confirmingDialog = true;
+  try {
+    const detail =
+      paths.length > 0
+        ? `Bu dosyalar bu bilgisayardan silinmiş. Gönderirsen telefondan ve sunucudan da silinecek.\n\n${formatBlockedPathsList(paths)}`
+        : "Bu dosyalar bu bilgisayardan silinmiş. Gönderirsen telefondan ve sunucudan da silinecek.";
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      title: "Argos — Silmeleri gönder",
+      message: `${paths.length} dosya sunucudan ve telefondan silinecek`,
+      detail,
+      buttons: ["Vazgeç", "Silmeleri gönder"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response === 1) {
+      resumeWith("allow-mass-delete", { allowMassDelete: true });
+    }
+  } finally {
+    confirmingDialog = false;
+  }
+}
+
+async function confirmRootChange(previousRoot: string, currentRoot: string): Promise<void> {
+  if (confirmingDialog) return;
+  confirmingDialog = true;
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      title: "Argos — Bu klasörle yeniden eşitle",
+      message: "Yeni veri klasörüyle eşitlemeye geçilsin mi?",
+      detail:
+        "Bu klasördeki dosyalar sunucudakilerle birleştirilecek; yalnızca bu klasörde olanlar sunucuya ve telefona gidecek, hiçbir şey silinmeyecek.\n\n" +
+        `Eski klasör: ${previousRoot}\nYeni klasör: ${currentRoot}`,
+      buttons: ["Vazgeç", "Bu klasörle yeniden eşitle"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response === 1) {
+      resumeWith("resync-new-root", { resetState: true });
+    }
+  } finally {
+    confirmingDialog = false;
+  }
+}
+
+function haltActionsFor(
+  code: "root_changed" | "mass_delete_blocked",
+  details?: SyncHaltDetails,
+): TepsiSyncEylemi[] {
   if (code === "mass_delete_blocked") {
+    const paths = details?.blockedPaths ?? [];
     return [
-      { etiket: "Silmeleri gönder", tikla: () => resumeWith("allow-mass-delete", { allowMassDelete: true }) },
+      { etiket: "Silmeleri gönder", tikla: () => void confirmMassDelete(paths) },
       { etiket: "Sunucudan geri yükle", tikla: () => resumeWith("restore-from-server", { resetState: true }) },
     ];
   }
+  const prev = details?.previousRoot ?? "(bilinmiyor)";
+  const curr = details?.currentRoot ?? dataDir();
   return [
-    { etiket: "Bu klasörle yeniden eşitle", tikla: () => resumeWith("resync-new-root", { resetState: true }) },
+    { etiket: "Bu klasörle yeniden eşitle", tikla: () => void confirmRootChange(prev, curr) },
   ];
 }
 
@@ -273,7 +340,7 @@ async function executeCycle(reason: string, opts?: SyncCycleOptions): Promise<vo
         bekleyen: client?.getPendingCount() ?? 0,
         hata: formatUserError(e),
         durdu: true,
-        eylemler: haltActionsFor(e.code),
+        eylemler: haltActionsFor(e.code, e.details),
       });
       return;
     }

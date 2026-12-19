@@ -1241,10 +1241,12 @@ try {
       err = e;
     }
     check(
-      "existing different data folder halts with root_changed without pushing deletes",
+      "existing different data folder halts with root_changed carrying old and new roots",
       err instanceof SyncError &&
         err.code === "root_changed" &&
         !err.retryable &&
+        err.details?.previousRoot === pc.dataDir &&
+        err.details?.currentRoot === otherDir &&
         server.counts.push === pushesBefore,
     );
 
@@ -1295,9 +1297,10 @@ try {
       ratioErr = e;
     }
     check(
-      "ratio guard blocks deleting >25% of files and keeps outbox empty",
+      "ratio guard blocks deleting >25% of files, keeps outbox empty, and carries blockedPaths",
       ratioErr instanceof SyncError &&
         ratioErr.code === "mass_delete_blocked" &&
+        deepEqual(ratioErr.details?.blockedPaths, ["f0.json", "f1.json", "f2.json", "f3.json"]) &&
         server.counts.push === pushesBefore &&
         pc.client.getPendingCount() === 0,
     );
@@ -1365,8 +1368,11 @@ try {
       countErr = e;
     }
     check(
-      "count guard blocks deleting > maxFiles even under ratio",
-      countErr instanceof SyncError && countErr.code === "mass_delete_blocked" && pc.client.getPendingCount() === 0,
+      "count guard blocks deleting > maxFiles even under ratio and carries blockedPaths",
+      countErr instanceof SyncError &&
+        countErr.code === "mass_delete_blocked" &&
+        deepEqual(countErr.details?.blockedPaths, ["f4.json", "f5.json", "f6.json", "f7.json"]) &&
+        pc.client.getPendingCount() === 0,
     );
   }
 
