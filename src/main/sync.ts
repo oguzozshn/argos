@@ -177,7 +177,7 @@ async function confirmMassDelete(paths: string[]): Promise<void> {
       noLink: true,
     });
     if (response === 1) {
-      resumeWith("allow-mass-delete", { allowMassDelete: true });
+      resumeWith("allow-mass-delete", { allowMassDelete: { paths } });
     }
   } finally {
     confirmingDialog = false;

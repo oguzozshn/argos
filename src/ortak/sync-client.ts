@@ -117,8 +117,13 @@ export interface SyncConfig {
 }
 
 export interface SyncCycleOptions {
-  /** Allow a cycle that exceeds the mass-deletion threshold once ("Silmeleri gönder"). */
-  allowMassDelete?: boolean;
+  /**
+   * Allow a cycle that exceeds the mass-deletion threshold once, only when
+   * every file deleted in this cycle is in `paths` (the exact set the user
+   * confirmed in "Silmeleri gönder"). If more files disappeared meanwhile, the
+   * guard halts again with the updated list.
+   */
+  allowMassDelete?: { paths: string[] };
   /**
    * Reset client state (`base`, `server`, `cursor`, `dataRoot`, `quarantined`)
    * and run the first-run merge, which deletes nothing — while preserving and
@@ -473,7 +478,11 @@ export class SyncClient {
    * loses most of its split-array items (for example an older version restored
    * over one file) is not caught here.
    */
-  private checkMassDeletion(base: Record<string, MappedRecord>, ops: OpInput[]): void {
+  private checkMassDeletion(
+    base: Record<string, MappedRecord>,
+    ops: OpInput[],
+    allowedPaths?: string[],
+  ): void {
     const maxRatio = this.deps.massDeleteGuard?.maxRatio ?? DEFAULT_MAX_DELETE_RATIO;
     const maxFiles = this.deps.massDeleteGuard?.maxFiles ?? DEFAULT_MAX_DELETE_FILES;
     const minDeleted = this.deps.massDeleteGuard?.minDeletedFiles ?? DEFAULT_MIN_DELETED_FILES;
@@ -496,6 +505,10 @@ export class SyncClient {
     const overCount = deletedFiles > maxFiles;
     const overRatio = deletedFiles >= minDeleted && deletedFiles / baseFiles > maxRatio;
     if (overCount || overRatio) {
+      if (allowedPaths) {
+        const allowed = new Set(allowedPaths);
+        if (deletedPaths.every((p) => allowed.has(p))) return;
+      }
       deletedPaths.sort(compareCodeUnits);
       const pct = Math.round((deletedFiles / baseFiles) * 100);
       throw new SyncError(
@@ -1068,9 +1081,7 @@ export class SyncClient {
       const diskForDiff = excludeSkipped(diskRecords, skipped);
       const rawOps = diffRecords(baseForDiff, diskForDiff, this.deps.newId, clientTime);
       const newOps = filterValidOps(rawOps, skipped);
-      if (!opts.allowMassDelete) {
-        this.checkMassDeletion(state.base, newOps);
-      }
+      this.checkMassDeletion(state.base, newOps, opts.allowMassDelete?.paths);
 
       captured = newOps.length;
       if (newOps.length > 0 || stateMetaChanged) {

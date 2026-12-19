@@ -1305,15 +1305,37 @@ try {
         pc.client.getPendingCount() === 0,
     );
 
-    // Recovery A ("Silmeleri gönder"): allowMassDelete once pushes the deletes.
-    const allowedRes = await pc.client.sync(pc.config, { allowMassDelete: true });
+    // If an extra file (f4.json) disappears between the halt and the confirmation,
+    // confirming only f0..f3 MUST halt again with the updated 5-file list!
+    rmSync(join(pc.dataDir, "f4.json"));
+    let expandedErr: unknown = null;
+    try {
+      await pc.client.sync(pc.config, {
+        allowMassDelete: { paths: ["f0.json", "f1.json", "f2.json", "f3.json"] },
+      });
+    } catch (e) {
+      expandedErr = e;
+    }
+    check(
+      "larger delete set than confirmed halts again with the updated blockedPaths",
+      expandedErr instanceof SyncError &&
+        expandedErr.code === "mass_delete_blocked" &&
+        deepEqual(expandedErr.details?.blockedPaths, ["f0.json", "f1.json", "f2.json", "f3.json", "f4.json"]) &&
+        server.counts.push === pushesBefore &&
+        pc.client.getPendingCount() === 0,
+    );
+
+    // Recovery A ("Silmeleri gönder"): confirming the exact set lets those deletes through.
+    const allowedRes = await pc.client.sync(pc.config, {
+      allowMassDelete: { paths: ["f0.json", "f1.json", "f2.json", "f3.json", "f4.json"] },
+    });
     await phone.client.sync(phone.config);
     check(
-      "allowMassDelete permits the blocked deletes once and syncs them to phone",
-      allowedRes.pushed === 4 &&
+      "allowMassDelete permits the exact confirmed set and syncs them to phone",
+      allowedRes.pushed === 5 &&
         !existsSync(join(phone.dataDir, "f0.json")) &&
-        !existsSync(join(phone.dataDir, "f3.json")) &&
-        existsSync(join(phone.dataDir, "f4.json")),
+        !existsSync(join(phone.dataDir, "f4.json")) &&
+        existsSync(join(phone.dataDir, "f5.json")),
     );
 
     // Guard is active again on subsequent cycles; test Recovery B ("Sunucudan geri yükle")
@@ -1330,8 +1352,8 @@ try {
     server.hook = null;
     check("offline edit sits in outbox before mass delete", pc.client.getPendingCount() === 1);
 
-    // Now 3 of the remaining 6 files (50% > 25%) vanish locally!
-    for (let i = 4; i < 7; i++) rmSync(join(pc.dataDir, `f${i}.json`));
+    // Now 3 of the remaining 5 files (60% > 25%) vanish locally!
+    for (let i = 5; i < 8; i++) rmSync(join(pc.dataDir, `f${i}.json`));
     let secondErr: unknown = null;
     try {
       await pc.client.sync(pc.config);
@@ -1344,23 +1366,23 @@ try {
     );
 
     // User chooses "Sunucudan geri yükle" (resetState: true):
-    // pushes the preserved outbox edit (f9.json) AND restores f4..f6 from the server!
+    // pushes the preserved outbox edit (f9.json) AND restores f5..f7 from the server!
     const restoreRes = await pc.client.sync(pc.config, { resetState: true });
     await phone.client.sync(phone.config);
     check(
       "restore-from-server pushes preserved outbox and brings missing files back",
       restoreRes.bootstrapped === "state" &&
         restoreRes.pendingOutbox === 0 &&
-        existsSync(join(pc.dataDir, "f4.json")) &&
         existsSync(join(pc.dataDir, "f5.json")) &&
         existsSync(join(pc.dataDir, "f6.json")) &&
+        existsSync(join(pc.dataDir, "f7.json")) &&
         deepEqual(readJson(pc.dataDir, "f9.json"), { i: 9, editedOffline: true }) &&
         deepEqual(readJson(phone.dataDir, "f9.json"), { i: 9, editedOffline: true }),
     );
 
     // Count guard (override maxFiles=3, maxRatio=0.9 to test absolute count limit).
     pc.recreate({ massDeleteGuard: { maxFiles: 3, maxRatio: 0.9, minDeletedFiles: 3 } });
-    for (let i = 4; i < 8; i++) rmSync(join(pc.dataDir, `f${i}.json`)); // 4 > 3
+    for (let i = 5; i < 9; i++) rmSync(join(pc.dataDir, `f${i}.json`)); // 4 > 3
     let countErr: unknown = null;
     try {
       await pc.client.sync(pc.config);
@@ -1371,7 +1393,7 @@ try {
       "count guard blocks deleting > maxFiles even under ratio and carries blockedPaths",
       countErr instanceof SyncError &&
         countErr.code === "mass_delete_blocked" &&
-        deepEqual(countErr.details?.blockedPaths, ["f4.json", "f5.json", "f6.json", "f7.json"]) &&
+        deepEqual(countErr.details?.blockedPaths, ["f5.json", "f6.json", "f7.json", "f8.json"]) &&
         pc.client.getPendingCount() === 0,
     );
   }
