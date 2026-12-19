@@ -30,14 +30,20 @@ import {
 } from "../src/ortak/sync-client.ts";
 import type { DegisimOlayi } from "../src/ortak/tipler.ts";
 import { createJsonStateStore, createNodeFileStore } from "../src/main/sync-store.ts";
-import { InMemoryFileBackend, VirtualFolder } from "../mobile/src/virtual-store.ts";
+import {
+  createAtomicFileBackend,
+  InMemoryFileBackend,
+  VirtualFolder,
+  type RawFsEntry,
+  type RawFsIo,
+} from "../mobile/src/virtual-store.ts";
 import {
   InMemorySecureStore,
   InMemoryStateStore,
   PhoneSyncController,
   saveCredentials,
 } from "../mobile/src/phone-sync.ts";
-import { PhoneTodoistController } from "../mobile/src/phone-todoist.ts";
+import { buildNativeFetchResponse, PhoneTodoistController } from "../mobile/src/phone-todoist.ts";
 import { createPhoneBridge } from "../mobile/src/phone-bridge.ts";
 
 let passed = 0;
@@ -420,6 +426,236 @@ try {
       phoneSync.getStatus().halted === null &&
         !(await createNodeFileStore(pcDataDir).list()).includes("W50.json"),
     );
+  }
+
+  /* -------------------------------------------------------------------------- */
+  /* 4. Atomic writes, corrupt file preservation, and ensureLoaded retry        */
+  /* -------------------------------------------------------------------------- */
+  console.log("\natomic writes, corrupt files, and hydration recovery");
+  {
+    // In-memory raw filesystem backing `createAtomicFileBackend`
+    const rawFiles = new Map<string, string>();
+    let failNextRename = false;
+    const rawIo: RawFsIo = {
+      existsDir: async () => true,
+      ensureDir: async () => undefined,
+      readdir: async (relDir: string): Promise<RawFsEntry[]> => {
+        const prefix = relDir ? `${relDir}/` : "";
+        const dirs = new Set<string>();
+        const entries: RawFsEntry[] = [];
+        for (const key of rawFiles.keys()) {
+          if (!key.startsWith(prefix)) continue;
+          const rest = key.slice(prefix.length);
+          const slash = rest.indexOf("/");
+          if (slash >= 0) {
+            dirs.add(rest.slice(0, slash));
+          } else {
+            entries.push({ name: rest, type: "file", mtime: 1000 });
+          }
+        }
+        for (const d of dirs) entries.push({ name: d, type: "directory" });
+        return entries;
+      },
+      readText: async (relPath: string): Promise<string> => {
+        const text = rawFiles.get(relPath);
+        if (text === undefined) throw new Error("ENOENT");
+        return text;
+      },
+      writeText: async (relPath: string, text: string): Promise<void> => {
+        rawFiles.set(relPath, text);
+      },
+      rename: async (fromRelPath: string, toRelPath: string): Promise<void> => {
+        if (failNextRename) {
+          failNextRename = false;
+          throw new Error("simulated crash before rename");
+        }
+        const text = rawFiles.get(fromRelPath);
+        if (text === undefined) throw new Error("ENOENT tmp");
+        rawFiles.set(toRelPath, text);
+        rawFiles.delete(fromRelPath);
+      },
+      deleteFile: async (relPath: string): Promise<void> => {
+        rawFiles.delete(relPath);
+      },
+    };
+
+    const atomicBackend = createAtomicFileBackend(rawIo);
+    const folder1 = new VirtualFolder({ backend: atomicBackend });
+    const w1 = await folder1.yaz("kurallar.json", { v: 1 }, null);
+    check("initial atomic write succeeds", w1.ok && rawFiles.has("kurallar.json") && !rawFiles.has("kurallar.json.tmp"));
+
+    // Simulate crash between writeText(.tmp) and rename: old content MUST remain intact!
+    failNextRename = true;
+    const w2 = await folder1.yaz("kurallar.json", { v: 2 }, w1.ok ? w1.mtime : null);
+    check("failed atomic rename returns hata", !w2.ok && w2.sebep === "hata");
+    check(
+      "old file content survives failed rename intact",
+      JSON.parse(rawFiles.get("kurallar.json")!).v === 1 && rawFiles.has("kurallar.json.tmp"),
+    );
+
+    // Next hydration cleans up stray .tmp and reads intact kurallar.json
+    const folder2 = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
+    const afterRestart = await folder2.oku<{ v: number }>("kurallar.json");
+    check(
+      "hydration recovers intact target and cleans up stray .tmp",
+      afterRestart.veri?.v === 1 && !rawFiles.has("kurallar.json.tmp"),
+    );
+
+    // Corrupt file on phone is kept as unreadable, skipped by sync, and NOT deleted on PC/server
+    const srv = createServerHarness();
+    const pcRoot2 = mkdtempSync(join(tmpdir(), "argos-pc-corrupt-"));
+    tempRoots.push(pcRoot2);
+    const pcDir = join(pcRoot2, "data");
+    const pcState = join(pcRoot2, "userData", "pc-state.json");
+    mkdirSync(pcDir, { recursive: true });
+    writeJson(pcDir, "kurallar.json", { v: 1 });
+    writeJson(pcDir, "hatirla.json", { notlar: ["önemli not"] });
+
+    const pcClient = new SyncClient({
+      files: createNodeFileStore(pcDir),
+      state: createJsonStateStore(pcState),
+      fetch: srv.fetch,
+      now: srv.now,
+      newId: () => randomUUID(),
+      getRootId: () => pcDir,
+    });
+    await pcClient.sync(PC_CONFIG);
+
+    // Phone bootstraps both files onto rawIo
+    rawFiles.clear();
+    const phoneState = new InMemoryStateStore();
+    const phoneSecrets = new InMemorySecureStore();
+    await saveCredentials(phoneSecrets, { syncUrl: SERVER_URL, syncToken: PHONE_TOKEN, todoistToken: null });
+
+    const phoneFolderBoot = new VirtualFolder({ backend: createAtomicFileBackend(rawIo), now: srv.now });
+    const phoneSyncBoot = new PhoneSyncController({
+      folder: phoneFolderBoot,
+      state: phoneState,
+      secrets: phoneSecrets,
+      fetch: srv.fetch,
+      now: srv.now,
+      newId: () => randomUUID(),
+    });
+    await phoneSyncBoot.syncNow({ rethrow: true });
+    check("phone bootstrapped hatirla.json", rawFiles.has("hatirla.json"));
+
+    // Corrupt hatirla.json on disk, then simulate fresh app launch
+    rawFiles.set("hatirla.json", "{ truncated mid-write");
+    const phoneFolderCorrupt = new VirtualFolder({ backend: createAtomicFileBackend(rawIo), now: srv.now });
+    const phoneSyncCorrupt = new PhoneSyncController({
+      folder: phoneFolderCorrupt,
+      state: phoneState,
+      secrets: phoneSecrets,
+      fetch: srv.fetch,
+      now: srv.now,
+      newId: () => randomUUID(),
+    });
+
+    let okuThrew = false;
+    try {
+      await phoneFolderCorrupt.oku("hatirla.json");
+    } catch {
+      okuThrew = true;
+    }
+    check("veri.oku throws for corrupt file instead of returning null", okuThrew);
+
+    const overwriteCorrupt = await phoneFolderCorrupt.yaz("hatirla.json", { notlar: [] }, null);
+    check(
+      "veri.yaz refuses to silently overwrite a corrupt file",
+      !overwriteCorrupt.ok && overwriteCorrupt.sebep === "hata",
+    );
+
+    const fsStore = phoneFolderCorrupt.asFileStore();
+    check("FileStore.list still includes corrupt file", (await fsStore.list()).includes("hatirla.json"));
+    let readThrew = false;
+    try {
+      await fsStore.read("hatirla.json");
+    } catch {
+      readThrew = true;
+    }
+    check("FileStore.read throws for corrupt file", readThrew);
+
+    // Edit valid kurallar.json and sync: hatirla.json must be skipped, NOT deleted on PC!
+    const kRead = await phoneFolderCorrupt.oku<{ v: number }>("kurallar.json");
+    await phoneFolderCorrupt.yaz("kurallar.json", { v: 2 }, kRead.mtime);
+    await phoneSyncCorrupt.syncNow({ rethrow: true });
+    check(
+      "corrupt file appears in sync skipped list",
+      phoneSyncCorrupt.getStatus().skipped.some((s) => s.path === "hatirla.json"),
+    );
+
+    await pcClient.sync(PC_CONFIG);
+    check(
+      "PC keeps hatirla.json intact while receiving valid kurallar.json update",
+      deepEqual(readJson(pcDir, "hatirla.json"), { notlar: ["önemli not"] }) &&
+        deepEqual(readJson(pcDir, "kurallar.json"), { v: 2 }),
+    );
+
+    // ensureLoaded retries after a transient loadAll() failure
+    let failLoad = true;
+    const flakyBackend = new InMemoryFileBackend();
+    await flakyBackend.saveFile("ok.json", { content: { a: 1 }, mtime: 500 });
+    const origLoadAll = flakyBackend.loadAll.bind(flakyBackend);
+    flakyBackend.loadAll = async () => {
+      if (failLoad) {
+        failLoad = false;
+        throw new Error("transient storage error");
+      }
+      return origLoadAll();
+    };
+    const flakyFolder = new VirtualFolder({ backend: flakyBackend });
+    let firstLoadThrew = false;
+    try {
+      await flakyFolder.oku("ok.json");
+    } catch {
+      firstLoadThrew = true;
+    }
+    const secondLoad = await flakyFolder.oku<{ a: number }>("ok.json");
+    check("ensureLoaded retries and succeeds after initial loadAll failure", firstLoadThrew && secondLoad.veri?.a === 1);
+  }
+
+  /* -------------------------------------------------------------------------- */
+  /* 5. Native HTTP 204/205/304 response handling & server switch resetState    */
+  /* -------------------------------------------------------------------------- */
+  console.log("\nTodoist 204/205/304 native responses & server switch");
+  {
+    for (const status of [204, 205, 304]) {
+      const res = buildNativeFetchResponse(status, "");
+      check(`buildNativeFetchResponse handles ${status} without throwing`, res.status === status && (await res.text()) === "");
+    }
+    const okRes = buildNativeFetchResponse(200, { id: "123" });
+    check(
+      "buildNativeFetchResponse serializes 200 JSON payloads",
+      okRes.status === 200 && deepEqual((await okRes.json()) as JsonValue, { id: "123" }),
+    );
+
+    // Switching to a fresh server with resetState: true pushes existing local files
+    const srvA = createServerHarness();
+    const srvB = createServerHarness();
+    let activeFetch: FetchLike = srvA.fetch;
+    const switchingFetch: FetchLike = (url, init) => activeFetch(url, init);
+
+    const folder = new VirtualFolder({ backend: new InMemoryFileBackend(), now: srvA.now });
+    await folder.yaz("not.json", { text: "keep me" }, null);
+    const state = new InMemoryStateStore();
+    const secrets = new InMemorySecureStore();
+    await saveCredentials(secrets, { syncUrl: "https://server-a.example", syncToken: PHONE_TOKEN, todoistToken: null });
+    const phoneSync = new PhoneSyncController({
+      folder,
+      state,
+      secrets,
+      fetch: switchingFetch,
+      now: srvA.now,
+      newId: () => randomUUID(),
+    });
+    await phoneSync.syncNow({ rethrow: true });
+    check("initial server A received not.json", srvA.store.head() > 0);
+
+    // Switch to empty server B with resetState: true -> must seed not.json onto server B!
+    activeFetch = srvB.fetch;
+    await saveCredentials(secrets, { syncUrl: "https://server-b.example", syncToken: PHONE_TOKEN, todoistToken: null });
+    await phoneSync.syncNow({ resetState: true, rethrow: true });
+    check("new server B received existing local not.json after resetState", srvB.store.head() > 0);
   }
 } finally {
   for (const r of tempRoots) rmSync(r, { recursive: true, force: true });
