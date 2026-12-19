@@ -90,6 +90,11 @@ export async function syncOnceWithStore(store: TodoistDataStore, api: SyncApi, n
   return { kept: summary, changed: outcome.changed };
 }
 
+/**
+ * Read → add → write for both Argos files. A conflict (the task screen wrote
+ * meanwhile) retries on the new state; kept ids are fixed, so a retry after
+ * one file was already written adds nothing twice.
+ */
 async function writeKept(
   store: TodoistDataStore,
   outcome: Parameters<typeof keepDeleted>[2],
@@ -130,6 +135,10 @@ export async function readOutboxWithStore(
   return { outbox: normalizeOutbox(r.veri), mtime: r.mtime };
 }
 
+/**
+ * Read → change → write on the outbox, again on the new state if someone
+ * wrote meanwhile (a queued write and a send can cross).
+ */
 export async function changeOutboxWithStore(
   store: TodoistDataStore,
   f: (o: OutboxFile) => OutboxFile,
@@ -164,6 +173,13 @@ export interface FlushResult {
   rejected: { command: OutboxCommand; error: string }[];
 }
 
+/**
+ * Sends what is queued, then syncs. Order matters for what the screens see
+ * meanwhile: new Todoist ids are recorded first, then the copy is synced
+ * (it now holds the confirmed writes), and only then do the confirmed
+ * commands leave the queue, so no write ever blinks off the screen.
+ * A network failure throws with everything still queued.
+ */
 export async function flushAndSyncWithStore(
   store: TodoistDataStore,
   api: OutboxApi,
@@ -193,6 +209,7 @@ export async function flushAndSyncWithStore(
     rejected = r.rejected;
     return r.outbox;
   });
+  // A refused delete is not a deletion to expect any more.
   const refusedDeletes = rejected
     .filter((r) => r.command.type === "item_delete" || r.command.type === "project_delete")
     .map((r) => `${r.command.type === "item_delete" ? "item" : "project"}:${String(r.command.args.id)}`);
@@ -204,6 +221,7 @@ export async function flushAndSyncWithStore(
   return { sync: { ...sync, changed: sync.changed || sent > 0 || rejected.length > 0 }, sent, named, rejected };
 }
 
+/** Argos's reminders on a task added offline follow it to its Todoist id. */
 async function rekeyReminders(store: TodoistDataStore, mapping: Record<string, string>): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await store.oku<RemindersFile>(REMINDERS_PATH);
@@ -220,6 +238,12 @@ async function rekeyReminders(store: TodoistDataStore, mapping: Record<string, s
   }
 }
 
+/**
+ * Deletes a task or project from Argos. It leaves the view at once and is
+ * queued for Todoist; the copy records the id first so the sync that
+ * reports the deletion does not keep it. A task Todoist never saw (added
+ * offline) is just forgotten.
+ */
 export async function deleteFromArgosWithStore(
   store: TodoistDataStore,
   kind: "item" | "project",
@@ -237,6 +261,7 @@ export async function deleteFromArgosWithStore(
   await enqueueWithStore(store, command);
 }
 
+/** Undo of a close: drops it if still queued; otherwise false, and the caller queues a reopen. */
 export async function cancelQueuedCloseWithStore(store: TodoistDataStore, id: string): Promise<boolean> {
   let cancelled = false;
   await changeOutboxWithStore(store, (o) => {

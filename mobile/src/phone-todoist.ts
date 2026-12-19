@@ -45,6 +45,23 @@ export interface PhoneTodoistDeps {
 }
 
 const POLL_MS = 60_000;
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+/**
+ * Converts a native HTTP plugin response into a Fetch `Response`.
+ * Passes `null` as the body for 204/205/304 (e.g. Todoist close/reopen/delete)
+ * because `new Response(text, { status: 204 })` throws `TypeError` per the Fetch spec.
+ */
+export function buildNativeFetchResponse(status: number, data: unknown): Response {
+  if (NULL_BODY_STATUSES.has(status)) {
+    return new Response(null, { status });
+  }
+  const text = typeof data === "string" ? data : JSON.stringify(data ?? "");
+  return new Response(text, {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
 
 export class PhoneTodoistController {
   private readonly dataStore: TodoistDataStore;
