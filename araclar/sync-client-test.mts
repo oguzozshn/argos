@@ -1173,7 +1173,7 @@ try {
   }
 
   /* ------------------------------------------------------------------------ */
-  console.log("\ndata folder change guard");
+  console.log("\ndata folder change guard, missing root retry, and reset recovery");
   {
     const server = createServerHarness();
     const pc = track(createDevice("pc-root", PC_CONFIG, server));
@@ -1184,9 +1184,50 @@ try {
     await pc.client.sync(pc.config);
     await phone.client.sync(phone.config);
 
-    // Simulate dataDir() suddenly resolving to a different (empty) folder.
+    // 1) A non-existent fallback path (config temporarily unreadable after install)
+    //    must fail with retryable `root_unavailable`, NOT halt with `root_changed`.
+    const missingDir = join(tmpdir(), `argos-sync-missing-${randomUUID()}`);
+    const pushesBeforeMissing = server.counts.push;
+    pc.recreate({
+      fileStore: createNodeFileStore(missingDir),
+      getRootId: () => missingDir,
+    });
+    let missingErr: unknown = null;
+    try {
+      await pc.client.sync(pc.config);
+    } catch (e) {
+      missingErr = e;
+    }
+    check(
+      "non-existent fallback root is retryable root_unavailable (no halt, no push)",
+      missingErr instanceof SyncError &&
+        missingErr.code === "root_unavailable" &&
+        missingErr.retryable &&
+        server.counts.push === pushesBeforeMissing,
+    );
+
+    // Returning to the real folder on the next poll recovers seamlessly.
+    pc.recreate();
+    const recovered = await pc.client.sync(pc.config);
+    check("next poll recovers once real dataDir resolves again", recovered.pushed === 0);
+
+    // Queue an unpushed offline edit on PC before switching to a different existing folder.
+    writeJson(pc.dataDir, "offline-before-switch.json", { kept: true });
+    server.hook = () => {
+      throw new Error("offline");
+    };
+    try {
+      await pc.client.sync(pc.config);
+    } catch {
+      // expected
+    }
+    server.hook = null;
+    check("unpushed edit is in outbox before folder switch", pc.client.getPendingCount() === 1);
+
+    // 2) Switching to a DIFFERENT folder that actually exists halts with `root_changed`.
     const otherDir = mkdtempSync(join(tmpdir(), "argos-sync-other-"));
     tempDirs.push(otherDir);
+    writeJson(otherDir, "new-folder-only.json", { local: 1 });
     const pushesBefore = server.counts.push;
     pc.recreate({
       fileStore: createNodeFileStore(otherDir),
@@ -1200,22 +1241,39 @@ try {
       err = e;
     }
     check(
-      "changed data folder halts with root_changed without pushing deletes",
+      "existing different data folder halts with root_changed without pushing deletes",
       err instanceof SyncError &&
         err.code === "root_changed" &&
         !err.retryable &&
-        server.counts.push === pushesBefore &&
-        pc.client.getPendingCount() === 0,
+        server.counts.push === pushesBefore,
     );
+
+    // 3) User chooses "Bu klasörle yeniden eşitle" (resetState: true):
+    //    pushes the preserved outbox first, runs first-run merge on new folder without deleting anything.
+    const resetRes = await pc.client.sync(pc.config, { resetState: true });
+    check(
+      "resetState pushes preserved outbox, bootstraps new folder, keeps local-only file",
+      resetRes.bootstrapped === "state" &&
+        resetRes.pendingOutbox === 0 &&
+        existsSync(join(otherDir, "kurallar.json")) &&
+        existsSync(join(otherDir, "W50.json")) &&
+        existsSync(join(otherDir, "offline-before-switch.json")) &&
+        existsSync(join(otherDir, "new-folder-only.json")),
+    );
+    // Subsequent normal cycle on the new folder succeeds without halting.
+    const nextOnNew = await pc.client.sync(pc.config);
+    check("normal cycle succeeds on new folder after reset", nextOnNew.pushed === 0);
+
     await phone.client.sync(phone.config);
     check(
-      "phone still has all files untouched",
-      existsSync(join(phone.dataDir, "kurallar.json")) && existsSync(join(phone.dataDir, "W50.json")),
+      "phone receives both preserved outbox edit and new-folder-only file",
+      deepEqual(readJson(phone.dataDir, "offline-before-switch.json"), { kept: true }) &&
+        deepEqual(readJson(phone.dataDir, "new-folder-only.json"), { local: 1 }),
     );
   }
 
   /* ------------------------------------------------------------------------ */
-  console.log("\nmass deletion guard");
+  console.log("\nmass deletion guard and halt recovery (allow-once + restore)");
   {
     const server = createServerHarness();
     const pc = track(createDevice("pc-mass", PC_CONFIG, server));
@@ -1244,11 +1302,58 @@ try {
         pc.client.getPendingCount() === 0,
     );
 
-    // Restore 2 of the 4 deleted files -> deleting 2 of 10 (20%) is allowed.
-    writeJson(pc.dataDir, "f2.json", { i: 2 });
-    writeJson(pc.dataDir, "f3.json", { i: 3 });
-    const okRes = await pc.client.sync(pc.config);
-    check("deleting 20% of files succeeds normally", okRes.pushed === 2);
+    // Recovery A ("Silmeleri gönder"): allowMassDelete once pushes the deletes.
+    const allowedRes = await pc.client.sync(pc.config, { allowMassDelete: true });
+    await phone.client.sync(phone.config);
+    check(
+      "allowMassDelete permits the blocked deletes once and syncs them to phone",
+      allowedRes.pushed === 4 &&
+        !existsSync(join(phone.dataDir, "f0.json")) &&
+        !existsSync(join(phone.dataDir, "f3.json")) &&
+        existsSync(join(phone.dataDir, "f4.json")),
+    );
+
+    // Guard is active again on subsequent cycles; test Recovery B ("Sunucudan geri yükle")
+    // with an unpushed edit in outbox!
+    writeJson(pc.dataDir, "f9.json", { i: 9, editedOffline: true });
+    server.hook = () => {
+      throw new Error("offline");
+    };
+    try {
+      await pc.client.sync(pc.config);
+    } catch {
+      // expected
+    }
+    server.hook = null;
+    check("offline edit sits in outbox before mass delete", pc.client.getPendingCount() === 1);
+
+    // Now 3 of the remaining 6 files (50% > 25%) vanish locally!
+    for (let i = 4; i < 7; i++) rmSync(join(pc.dataDir, `f${i}.json`));
+    let secondErr: unknown = null;
+    try {
+      await pc.client.sync(pc.config);
+    } catch (e) {
+      secondErr = e;
+    }
+    check(
+      "mass-delete guard is active again after allowMassDelete",
+      secondErr instanceof SyncError && secondErr.code === "mass_delete_blocked" && pc.client.getPendingCount() === 1,
+    );
+
+    // User chooses "Sunucudan geri yükle" (resetState: true):
+    // pushes the preserved outbox edit (f9.json) AND restores f4..f6 from the server!
+    const restoreRes = await pc.client.sync(pc.config, { resetState: true });
+    await phone.client.sync(phone.config);
+    check(
+      "restore-from-server pushes preserved outbox and brings missing files back",
+      restoreRes.bootstrapped === "state" &&
+        restoreRes.pendingOutbox === 0 &&
+        existsSync(join(pc.dataDir, "f4.json")) &&
+        existsSync(join(pc.dataDir, "f5.json")) &&
+        existsSync(join(pc.dataDir, "f6.json")) &&
+        deepEqual(readJson(pc.dataDir, "f9.json"), { i: 9, editedOffline: true }) &&
+        deepEqual(readJson(phone.dataDir, "f9.json"), { i: 9, editedOffline: true }),
+    );
 
     // Count guard (override maxFiles=3, maxRatio=0.9 to test absolute count limit).
     pc.recreate({ massDeleteGuard: { maxFiles: 3, maxRatio: 0.9, minDeletedFiles: 3 } });
@@ -1311,10 +1416,18 @@ try {
     );
 
     // Simulate a server-side 400 on one op inside a multi-op push batch:
-    // bad.json op is quarantined, good.json still pushes, remote.json still pulls!
+    // bad.json (already synced as { x: 1 }) is edited to { x: 2 }; server rejects
+    // it with 400. bad.json must be quarantined and skipped (NOT reverted to
+    // { x: 1 } on this cycle OR the next!), while good.json pushes and
+    // remote.json pulls. Once bad.json is edited again, it syncs normally.
+    writeJson(pc.dataDir, "bad.json", { x: 1 });
+    await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+
     writeJson(phone.dataDir, "remote.json", { from: "phone" });
     await phone.client.sync(phone.config);
-    writeJson(pc.dataDir, "bad.json", { x: 1 });
+    await new Promise((r) => setTimeout(r, 25));
+    writeJson(pc.dataDir, "bad.json", { x: 2 });
     writeJson(pc.dataDir, "good.json", { y: 2 });
 
     server.hook = (method, path, _after, bodyText) => {
@@ -1331,18 +1444,41 @@ try {
     const r4 = await pc.client.sync(pc.config);
     server.hook = null;
     check(
-      "400 rejects only the bad op, pushes valid ops, and pulls remote changes",
+      "400 quarantines bad op, skips bad.json without reverting, pushes valid ops, and pulls remote",
       r4.rejected.length === 1 &&
         r4.rejected[0]!.path === "bad.json" &&
+        r4.skipped.some((s) => s.path === "bad.json") &&
         r4.pushed === 1 &&
         r4.pendingOutbox === 0 &&
+        deepEqual(readJson(pc.dataDir, "bad.json"), { x: 2 }) &&
         deepEqual(readJson(pc.dataDir, "remote.json"), { from: "phone" }),
-      JSON.stringify({ rejected: r4.rejected, pushed: r4.pushed, pending: r4.pendingOutbox }),
+      JSON.stringify({ rejected: r4.rejected, skipped: r4.skipped, bad: readJson(pc.dataDir, "bad.json") }),
     );
+
+    // Next cycle with bad.json untouched: still skipped, still NOT reverted to { x: 1 }, no push.
+    const r5 = await pc.client.sync(pc.config);
+    check(
+      "quarantined file stays skipped on next cycle and is NOT overwritten with server copy",
+      r5.skipped.some((s) => s.path === "bad.json") &&
+        r5.pushed === 0 &&
+        deepEqual(readJson(pc.dataDir, "bad.json"), { x: 2 }),
+    );
+
     await phone.client.sync(phone.config);
     check(
-      "good.json reached phone and bad.json did not stall sync",
-      deepEqual(readJson(phone.dataDir, "good.json"), { y: 2 }) && !existsSync(join(phone.dataDir, "bad.json")),
+      "good.json reached phone while bad.json stayed at { x: 1 } on phone",
+      deepEqual(readJson(phone.dataDir, "good.json"), { y: 2 }) &&
+        deepEqual(readJson(phone.dataDir, "bad.json"), { x: 1 }),
+    );
+
+    // Once user edits bad.json on PC, it un-quarantines and syncs cleanly.
+    await new Promise((r) => setTimeout(r, 25));
+    writeJson(pc.dataDir, "bad.json", { x: 3 });
+    const r6 = await pc.client.sync(pc.config);
+    await phone.client.sync(phone.config);
+    check(
+      "edited quarantined file un-quarantines and syncs to phone",
+      r6.skipped.length === 0 && deepEqual(readJson(phone.dataDir, "bad.json"), { x: 3 }),
     );
   }
 
