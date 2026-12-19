@@ -986,3 +986,31 @@
   font-size: var(--y5);
   color: var(--metin-soluk);
 }
+
+/* --- phone: edit and delete controls are visible and tappable -------------- */
+
+:global(:root[data-platform="mobile"]) .kalem,
+:global(:root[data-platform="mobile"]) .notSil {
+  opacity: 1;
+}
+
+:global(:root[data-platform="mobile"]) .notSil {
+  min-width: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* --- list card toolbar: right of the title; on a phone it wraps to its own row --- */
+
+.kartAraclar {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+:global(:root[data-platform="mobile"]) .kartAraclar {
+  flex-wrap: wrap;
+  margin-left: 0;
+  width: 100%;
+}

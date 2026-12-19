@@ -571,3 +571,67 @@ details[open] > .ozet::before {
   font-variant-numeric: tabular-nums;
   color: var(--metin);
 }
+
+/* --- phone: the page column never grows past the screen -------------------- */
+
+:global(:root[data-platform="mobile"]) .duzen {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* --- phone: transactions as cards (tap to edit, bin to delete) ------------- */
+
+.islemKartlar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.islemKart {
+  display: flex;
+  align-items: center;
+  gap: var(--b1);
+  padding-right: var(--b2);
+  border-bottom: 1px solid var(--cizgi);
+}
+
+.islemKart:last-child {
+  border-bottom: 0;
+}
+
+.islemKartGovde {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: var(--b3) var(--b4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.islemKartUst {
+  display: flex;
+  align-items: baseline;
+  gap: var(--b3);
+}
+
+.islemKartAd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--sik-orta);
+}
+
+.islemKartAlt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--b3);
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}

@@ -92,3 +92,9 @@
 .kactiSecili {
   color: var(--hata);
 }
+
+/* --- phone: "kaçtı" is shown without hover ---------------------------------- */
+
+:global(:root[data-platform="mobile"]) .kacti {
+  opacity: 0.7;
+}

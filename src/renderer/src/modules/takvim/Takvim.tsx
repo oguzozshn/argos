@@ -23,7 +23,7 @@ import {
 } from "@/ui/surukle";
 import { bildir } from "@/ui/toast";
 import { dosyayiGuncelle } from "@/veri/guncelle";
-import { useDosya } from "@/veri/kanca";
+import { mobilMi, useDosya } from "@/veri/kanca";
 import { usePlanVerisi } from "@/veri/plan";
 import { gorevSaati, useTodoistAralik } from "@/veri/todoist";
 import { useTaskComposerTarget, type NewTaskInput, type TaskComposerTarget } from "@/veri/task-create";
@@ -458,7 +458,8 @@ function SaatSutunu() {
 
 export function Takvim() {
   const { haftalar, kurallar, bugun, yukleniyor, tazele } = usePlanVerisi();
-  const [gorunum, setGorunum] = useState<Gorunum>("ay");
+  // A month grid is unreadable at phone width; the phone opens on the day view.
+  const [gorunum, setGorunum] = useState<Gorunum>(() => (mobilMi() ? "gun" : "ay"));
   const [secili, setSecili] = useState(bugun);
   const [seciliSlot, setSeciliSlot] = useState<string | null>(null);
   const [simdi, setSimdi] = useState(() => new Date());
@@ -713,7 +714,9 @@ export function Takvim() {
         altyazi={
           gorunum === "ay"
             ? "Plan ve görevler bir arada. Geçmişin dökümü Arşiv'de."
-            : "Slotu sürükle: taşı · alt kenarını çek: süre · boş yere çift tıkla: yeni slot"
+            : mobilMi()
+              ? "Slotu sürükle: taşı · alt kenarını çek: süre · boş yere çift dokun: yeni slot"
+              : "Slotu sürükle: taşı · alt kenarını çek: süre · boş yere çift tıkla: yeni slot"
         }
         sag={
           <div className={s.gez}>
@@ -785,8 +788,8 @@ export function Takvim() {
       {/* Anahtar yokken takvim hatasız ve görevsiz görünürdü; sebebi söylenmiyordu. */}
       {td.anahtarYok && !td.hata && (
         <p className={s.todoistHata}>
-          Todoist anahtarı tanımlı değil — görevler gösterilmiyor. Ayarlar'dan anahtar
-          dosyasını seç.
+          Todoist anahtarı tanımlı değil — görevler gösterilmiyor.{" "}
+          {mobilMi() ? "Anahtarı Ayarlar'da gir." : "Ayarlar'dan anahtar dosyasını seç."}
         </p>
       )}
 

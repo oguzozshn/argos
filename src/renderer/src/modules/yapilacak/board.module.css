@@ -580,3 +580,14 @@
   }
 }
 
+/* --- phone: no hover, so row and list actions are always shown ------------- */
+
+:global(:root[data-platform="mobile"]) .actions,
+:global(:root[data-platform="mobile"]) .listMore {
+  opacity: 1;
+}
+
+:global(:root[data-platform="mobile"]) .actions button {
+  width: 40px;
+  height: 40px;
+}

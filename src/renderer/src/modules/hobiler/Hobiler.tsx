@@ -607,7 +607,7 @@ function AlanEkrani({
           disaridanDegisti ? "dışarıdan güncellendi" : hata ? hata : `${veri.maddeler.length} kayıt`
         }
         bas={
-          <div style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
+          <div className={s.kartAraclar}>
             <Dugme
               tur={arama !== null ? "cizgili" : "sade"}
               ikon={<Search size={15} />}

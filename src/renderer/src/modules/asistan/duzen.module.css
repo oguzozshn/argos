@@ -332,3 +332,15 @@
   padding: var(--b3) var(--b6);
   border-top: 1px solid var(--cizgi);
 }
+
+/* --- phone: one card per row, never wider than the screen ------------------ */
+
+:global(:root[data-platform="mobile"]) .izgara {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:global(:root[data-platform="mobile"]) .bag {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+}

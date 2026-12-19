@@ -774,3 +774,9 @@
 .yapilmadiSecili:hover:not(:disabled) {
   color: var(--hata);
 }
+
+/* --- phone: the week header wraps instead of pushing the arrows off screen --- */
+
+:global(:root[data-platform="mobile"]) .takvimBas {
+  flex-wrap: wrap;
+}

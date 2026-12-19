@@ -371,3 +371,16 @@
     animation: none;
   }
 }
+
+/* --- phone: card heads wrap, card links are fingertip-sized --------------- */
+
+:global(:root[data-platform="mobile"]) .kartBas {
+  flex-wrap: wrap;
+  row-gap: var(--b1);
+}
+
+:global(:root[data-platform="mobile"]) .kartGit {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+}

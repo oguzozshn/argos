@@ -383,3 +383,19 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* --- phone: row tools are always shown and fingertip-sized ----------------- */
+
+:global(:root[data-platform="mobile"]) .rowTools {
+  opacity: 1;
+}
+
+:global(:root[data-platform="mobile"]) .tool {
+  width: 40px;
+  height: 40px;
+}
+
+:global(:root[data-platform="mobile"]) .check input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+}

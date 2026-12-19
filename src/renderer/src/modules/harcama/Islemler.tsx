@@ -5,7 +5,7 @@ import { paraIsaretli, paraMetni } from "@ortak/para";
 import { csvUret, donemIslemleri, ODEME_ADLARI, type Islem, type Tur } from "@ortak/harcama";
 import { BosDurum, Dugme, EkranBasi, Giris, Kart, Yuklenirken } from "@/ui/bilesenler";
 import { bildir, silVeBildir } from "@/ui/toast";
-import { dosyaVer } from "@/veri/kanca";
+import { dosyaVer, mobilMi } from "@/veri/kanca";
 import { useDonemKaydirmasi, useHarcama } from "./kanca";
 import { bosIslem, hesapSirasi, karsiTaraflar, kategoriSirasi, kisaTarih } from "./tipler";
 import { DonemGezinti } from "./parcalar/DonemGezinti";
@@ -164,6 +164,41 @@ export function Islemler() {
               metin="Bu dönemde süzgeçlere uyan işlem bulunmuyor."
               eylem={<Dugme ikon={<Plus size={15} />} onClick={yeniIslem}>İşlem ekle</Dugme>}
             />
+          ) : mobilMi() ? (
+            // A seven-column table needs sideways scrolling on a phone; cards do not.
+            <ul className={s.islemKartlar}>
+              {gorunen.map((i) => {
+                const kategori = tanimlar.kategoriler.find((k) => k.id === i.kategoriId);
+                const hesap = tanimlar.hesaplar.find((h) => h.id === i.hesapId);
+                return (
+                  <li key={i.id} className={s.islemKart}>
+                    <button type="button" className={s.islemKartGovde} onClick={() => setTaslak(i)}>
+                      <span className={s.islemKartUst}>
+                        <span className={s.islemKartAd}>{i.karsiTaraf || i.not || "—"}</span>
+                        <span className={`${s.tutar} ${i.tur === "gelir" ? s.gelir : s.gider}`}>
+                          {i.transfer
+                            ? paraMetni(i.kurus, simge)
+                            : paraIsaretli(i.tur === "gelir" ? i.kurus : -i.kurus, simge)}
+                        </span>
+                      </span>
+                      <span className={s.islemKartAlt}>
+                        <span>{kisaTarih(i.tarih)}</span>
+                        <span className={s.rozet}>
+                          <span className={s.nokta} style={{ background: kategori?.renk ?? "#8b93a3" }} />
+                          {kategori?.ad ?? "Silinmiş kategori"}
+                        </span>
+                        <span>
+                          {hesap?.ad ?? "—"} · {ODEME_ADLARI[i.odeme]}
+                          {i.transfer && " · transfer"}
+                          {i.duzenliId && " · düzenli"}
+                        </span>
+                      </span>
+                    </button>
+                    <Dugme tur="sade" ikon={<Trash2 size={16} />} aria-label="Sil" onClick={() => sil(i)} />
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <div className={s.kaydir}>
               <table className={s.tablo}>
