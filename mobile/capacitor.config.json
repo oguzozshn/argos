@@ -1,0 +1,13 @@
+{
+  "appId": "com.oguzozsahin.argos",
+  "appName": "Argos",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#F5F4F0"
+  },
+  "plugins": {
+    "Keyboard": {
+      "resize": "none"
+    }
+  }
+}
