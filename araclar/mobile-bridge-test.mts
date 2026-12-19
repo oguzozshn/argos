@@ -43,7 +43,8 @@ import {
   PhoneSyncController,
   saveCredentials,
 } from "../mobile/src/phone-sync.ts";
-import { buildNativeFetchResponse, PhoneTodoistController } from "../mobile/src/phone-todoist.ts";
+import { buildNativeFetchResponse, nativeHttpError, PhoneTodoistController } from "../mobile/src/phone-todoist.ts";
+import { isNetworkFailure } from "../src/ortak/todoist-handler.ts";
 import { createPhoneBridge } from "../mobile/src/phone-bridge.ts";
 
 let passed = 0;
@@ -810,6 +811,21 @@ try {
     for (const status of [204, 205, 304]) {
       const res = buildNativeFetchResponse(status, "");
       check(`buildNativeFetchResponse handles ${status} without throwing`, res.status === status && (await res.text()) === "");
+    }
+
+    for (const [msg, offline] of [
+      ['Unable to resolve host "api.todoist.com": No address associated with hostname', true],
+      ["failed to connect to api.todoist.com/104.18.1.1 (port 443) after 20000ms", true],
+      ["java.net.SocketTimeoutException: connect timed out", true],
+      ["java.net.ConnectException: Connection refused", true],
+      ["java.net.SocketTimeoutException: Read timed out", false],
+      ["timeout", false],
+      ["Unexpected end of stream", false],
+    ] as const) {
+      check(
+        `native HTTP failure "${msg.slice(0, 40)}" ${offline ? "counts" : "does not count"} as offline`,
+        isNetworkFailure(nativeHttpError(new Error(msg))) === offline,
+      );
     }
     const okRes = buildNativeFetchResponse(200, { id: "123" });
     check(
