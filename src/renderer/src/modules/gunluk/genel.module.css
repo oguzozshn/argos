@@ -1,0 +1,311 @@
+.duzen {
+  display: grid;
+  gap: var(--b5);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* --- year heatmap ---------------------------------------------------------- */
+
+.yil {
+  position: relative;
+}
+
+.yilBasi {
+  display: flex;
+  align-items: center;
+  gap: var(--b1);
+  margin-bottom: var(--b4);
+}
+
+.yilAd {
+  font-weight: var(--sik-kalin);
+  font-variant-numeric: tabular-nums;
+}
+
+.yilNot {
+  margin-left: auto;
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+.aylar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--b5) var(--b4);
+}
+
+.ayAd {
+  font-size: var(--y5);
+  font-weight: var(--sik-orta);
+  color: var(--metin-orta);
+  margin-bottom: var(--b1);
+}
+
+.ayIzgara {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.haftaGunu {
+  font-size: 9px;
+  text-align: center;
+  color: var(--metin-soluk);
+}
+
+.hucre {
+  display: block;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--cizgi);
+  cursor: pointer;
+}
+
+/* The phone's 40px touch rule is for real buttons; a day cell stays its grid size. */
+:global(:root[data-platform="mobile"]) .hucre {
+  min-height: 0;
+  min-width: 0;
+}
+
+.hucre:disabled {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--cizgi);
+  cursor: default;
+}
+
+.hucre:not(:disabled):hover,
+.hucre:focus-visible {
+  outline: 2px solid var(--metin);
+  outline-offset: 1px;
+}
+
+.hucre[data-ruh="1"] { background: var(--ruh-1); }
+.hucre[data-ruh="2"] { background: var(--ruh-2); }
+.hucre[data-ruh="3"] { background: var(--ruh-3); }
+.hucre[data-ruh="4"] { background: var(--ruh-4); }
+.hucre[data-ruh="5"] { background: var(--ruh-5); }
+
+.hucreKayit {
+  box-shadow: inset 0 0 0 2px var(--metin-soluk);
+}
+
+.hucreBugun {
+  outline: 2px solid var(--vurgu);
+  outline-offset: 1px;
+}
+
+.ipucuKutu {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, calc(-100% - 8px));
+  padding: var(--b1) var(--b3);
+  border-radius: var(--r2);
+  background: var(--metin);
+  color: var(--zemin);
+  font-size: var(--y5);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.lejant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--b2) var(--b4);
+  margin-top: var(--b5);
+  font-size: var(--y5);
+  color: var(--metin-orta);
+}
+
+.lejantAd {
+  color: var(--metin-soluk);
+}
+
+.lejantOge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lejant .hucre {
+  width: 12px;
+  height: 12px;
+  cursor: default;
+}
+
+:global(:root[data-platform="mobile"]) .aylar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* --- mood and energy chart ------------------------------------------------- */
+
+.grafik {
+  display: grid;
+  gap: var(--b3);
+}
+
+.grafikUst {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--b3);
+}
+
+.aralikSec {
+  display: inline-flex;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r-tam);
+  overflow: hidden;
+}
+
+.aralikDugme {
+  min-height: 32px;
+  padding: 0 var(--b3);
+  border: 0;
+  background: transparent;
+  color: var(--metin-orta);
+  font: inherit;
+  font-size: var(--y5);
+  cursor: pointer;
+}
+
+.aralikSecili {
+  background: var(--vurgu-yumusak);
+  color: var(--metin);
+  font-weight: var(--sik-orta);
+}
+
+.seriLejant {
+  display: flex;
+  gap: var(--b4);
+  font-size: var(--y5);
+  color: var(--metin-orta);
+  margin-right: auto;
+}
+
+.seriCizgi {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.svgKutu {
+  position: relative;
+}
+
+.svgKutu svg {
+  display: block;
+  touch-action: pan-y;
+}
+
+.izgara {
+  stroke: var(--cizgi);
+  stroke-width: 1;
+}
+
+.eksenMetin {
+  fill: var(--metin-soluk);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sonEtiket {
+  fill: var(--metin-orta);
+  font-size: 11px;
+}
+
+.imlec {
+  stroke: var(--metin-soluk);
+  stroke-width: 1;
+}
+
+.nokta {
+  stroke: var(--kart);
+  stroke-width: 2;
+}
+
+.grafikIpucu {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 2px;
+  padding: var(--b2) var(--b3);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r2);
+  background: var(--kart);
+  box-shadow: var(--golge2);
+  font-size: var(--y5);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ipucuSatir {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--metin-orta);
+}
+
+.bosNot {
+  margin: 0;
+  color: var(--metin-soluk);
+  font-size: var(--y4);
+}
+
+.tabloKutu {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.tablo {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--y5);
+}
+
+.tablo th,
+.tablo td {
+  padding: var(--b1) var(--b2);
+  text-align: left;
+  border-bottom: 1px solid var(--cizgi);
+}
+
+.tablo th {
+  color: var(--metin-soluk);
+  font-weight: var(--sik-orta);
+  position: sticky;
+  top: 0;
+  background: var(--kart);
+}
+
+/* --- security -------------------------------------------------------------- */
+
+.guvenlikMetin {
+  margin: 0 0 var(--b3);
+  color: var(--metin-orta);
+  font-size: var(--y4);
+}
+
+.guvenlikEylem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--b2);
+}
+
+.parolaForm {
+  display: grid;
+  gap: var(--b3);
+  max-width: 360px;
+  margin-top: var(--b4);
+}
+
+.hata {
+  margin: 0;
+  color: var(--hata);
+  font-size: var(--y4);
+}

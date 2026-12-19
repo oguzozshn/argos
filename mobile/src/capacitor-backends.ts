@@ -25,6 +25,7 @@ interface ArgosSecureStoragePlugin {
   get(opts: { key: string }): Promise<{ value: string | null }>;
   set(opts: { key: string; value: string }): Promise<void>;
   remove(opts: { key: string }): Promise<void>;
+  authenticate(opts: { title?: string; subtitle?: string }): Promise<{ verified: boolean; noLock?: boolean }>;
 }
 
 const ArgosSecureStorage = registerPlugin<ArgosSecureStoragePlugin>("ArgosSecureStorage");
@@ -355,6 +356,18 @@ export function installNativeTodoistFetch(): void {
     }
     return buildNativeFetchResponse(res.status, res.data);
   }) as typeof fetch;
+}
+
+/* --- Verifying the phone's owner ------------------------------------------- */
+
+/**
+ * Fingerprint, face or screen lock before Günlük opens. True when verified or
+ * when the phone has no lock to check; the browser preview always passes.
+ */
+export async function verifyDeviceUser(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  const res = await ArgosSecureStorage.authenticate({ title: "Günlük", subtitle: "Açmak için kimliğini doğrula" });
+  return res.verified === true;
 }
 
 /* --- Sharing generated files ---------------------------------------------- */

@@ -45,7 +45,7 @@ import {
 } from "../mobile/src/phone-sync.ts";
 import { buildNativeFetchResponse, nativeHttpError, PhoneTodoistController } from "../mobile/src/phone-todoist.ts";
 import { isNetworkFailure } from "../src/ortak/todoist-handler.ts";
-import { createPhoneBridge } from "../mobile/src/phone-bridge.ts";
+import { createPhoneBridge, JOURNAL_KEY } from "../mobile/src/phone-bridge.ts";
 
 let passed = 0;
 let failed = 0;
@@ -333,6 +333,28 @@ try {
       newId: () => randomUUID(),
     });
     const phoneBridge = createPhoneBridge({ folder: phoneFolder, todoist: phoneTodoist });
+
+    // Günlük key: kept in the secure store, never in the (synced) virtual folder.
+    check("no secure store means no Günlük key API", phoneBridge.gunlukAnahtari === undefined);
+    let verifyCalls = 0;
+    const keyBridge = createPhoneBridge({
+      folder: phoneFolder,
+      todoist: phoneTodoist,
+      secrets: phoneSecrets,
+      verifyUser: async () => (++verifyCalls, true),
+    });
+    const journalKey = "A".repeat(43) + "=";
+    await keyBridge.gunlukAnahtari!.yaz(journalKey);
+    check("Günlük key round-trips through the secure store", (await keyBridge.gunlukAnahtari!.oku()) === journalKey);
+    check("Günlük key is stored under its own secure-store key", (await phoneSecrets.get(JOURNAL_KEY)) === journalKey);
+    check(
+      "Günlük key never lands in the virtual folder",
+      !JSON.stringify(await phoneFolder.listele("")).includes("gunluk") &&
+        (await phoneFolder.oku("gunluk/kasa.json")).veri === null,
+    );
+    check("phone verifies the owner before Günlük opens", (await keyBridge.gunlukAnahtari!.dogrula!()) && verifyCalls === 1);
+    await keyBridge.gunlukAnahtari!.sil();
+    check("Günlük key can be forgotten", (await keyBridge.gunlukAnahtari!.oku()) === null);
 
     const phoneEvents: DegisimOlayi[] = [];
     phoneBridge.degisimDinle((ev) => phoneEvents.push(ev));

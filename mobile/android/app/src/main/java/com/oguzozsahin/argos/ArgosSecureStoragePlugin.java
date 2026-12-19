@@ -5,6 +5,11 @@ import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -118,6 +123,58 @@ public class ArgosSecureStoragePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Secure storage write failed");
         }
+    }
+
+    /**
+     * Asks for a fingerprint (or face) or the screen lock before Günlük opens.
+     * Resolves {@code verified: true} when the person passes, or when the
+     * phone has no lock at all to check; {@code false} when they cancel or fail.
+     */
+    @PluginMethod
+    public void authenticate(PluginCall call) {
+        String title = call.getString("title", "Günlük");
+        String subtitle = call.getString("subtitle", "Açmak için kimliğini doğrula");
+        // WEAK | DEVICE_CREDENTIAL is the one pairing that works on every API level.
+        int authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK
+            | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        if (BiometricManager.from(getContext()).canAuthenticate(authenticators)
+            != BiometricManager.BIOMETRIC_SUCCESS) {
+            JSObject out = new JSObject();
+            out.put("verified", true);
+            out.put("noLock", true);
+            call.resolve(out);
+            return;
+        }
+        FragmentActivity activity = getActivity();
+        activity.runOnUiThread(() -> {
+            BiometricPrompt prompt = new BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                        JSObject out = new JSObject();
+                        out.put("verified", true);
+                        call.resolve(out);
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                        // Cancel, too many tries, lockout: Günlük stays locked.
+                        JSObject out = new JSObject();
+                        out.put("verified", false);
+                        call.resolve(out);
+                    }
+                    // onAuthenticationFailed (one wrong finger) keeps the prompt open.
+                }
+            );
+            BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(authenticators)
+                .build();
+            prompt.authenticate(info);
+        });
     }
 
     @PluginMethod

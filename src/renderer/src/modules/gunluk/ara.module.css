@@ -1,0 +1,106 @@
+.aramaCubugu {
+  display: flex;
+  gap: var(--b2);
+  align-items: center;
+  margin-bottom: var(--b3);
+}
+
+.aramaCubugu > :first-child {
+  flex: 1;
+}
+
+.etiketFiltre {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--b1);
+  margin-bottom: var(--b5);
+}
+
+.cip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--b3);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r-tam);
+  background: var(--kart);
+  color: var(--metin-orta);
+  font: inherit;
+  font-size: var(--y5);
+  cursor: pointer;
+}
+
+.cipSecili {
+  border-color: var(--vurgu);
+  background: var(--vurgu-yumusak);
+  color: var(--metin);
+}
+
+.cipSayi {
+  color: var(--metin-soluk);
+  font-variant-numeric: tabular-nums;
+}
+
+.sonuclar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--kart);
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r3);
+}
+
+.sonuclar > li + li {
+  border-top: 1px solid var(--cizgi);
+}
+
+.sonuc {
+  display: grid;
+  gap: 4px;
+  padding: var(--b3) var(--b4);
+  color: inherit;
+  text-decoration: none;
+}
+
+.sonuc:hover {
+  background: var(--kart-hover);
+}
+
+.sonucUst {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--b3);
+}
+
+.sonucTarih {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+  font-variant-numeric: tabular-nums;
+}
+
+.sonucBaslik {
+  font-weight: var(--sik-orta);
+}
+
+.sonucOzet {
+  font-size: var(--y4);
+  color: var(--metin-orta);
+  overflow-wrap: anywhere;
+}
+
+.sonucEtiket {
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+.fazla {
+  padding: var(--b3) var(--b4);
+  font-size: var(--y5);
+  color: var(--metin-soluk);
+}
+
+:global(:root[data-platform="mobile"]) .cip {
+  min-height: 40px;
+}
