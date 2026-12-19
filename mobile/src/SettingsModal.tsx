@@ -40,6 +40,9 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [replaceAsk, setReplaceAsk] = useState<string | null>(null);
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
 
   const normalizeServerUrl = (u: string) => u.trim().replace(/\/+$/, "");
 
@@ -106,6 +109,19 @@ export function SettingsModal({
     }
   };
 
+  const handleReplace = async (path: string) => {
+    setReplaceBusy(true);
+    setReplaceError(null);
+    try {
+      await sync.replaceWithServer([path]);
+      setReplaceAsk(null);
+    } catch (err) {
+      setReplaceError(`Değiştirilemedi: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setReplaceBusy(false);
+    }
+  };
+
   const handleClear = async () => {
     sync.stop();
     todoist.stop();
@@ -143,12 +159,55 @@ export function SettingsModal({
               <div className="m-alert m-alert-warn">
                 <strong>Atlanan dosyalar ({syncStatus.skipped.length}):</strong>
                 <ul className="m-skipped-list">
-                  {syncStatus.skipped.map((s) => (
-                    <li key={s.path}>
-                      <code>{s.path}</code> — {s.reason}
-                    </li>
-                  ))}
+                  {syncStatus.skipped.map((s) => {
+                    const unreadable = s.reason.startsWith("read error:");
+                    return (
+                      <li key={s.path}>
+                        <code>{s.path}</code> — {unreadable ? "Dosya okunamıyor (bozuk)." : s.reason}
+                        {unreadable && replaceAsk !== s.path && (
+                          <button
+                            type="button"
+                            className="m-btn m-btn-secondary m-btn-small"
+                            disabled={replaceBusy || syncStatus.syncing}
+                            onClick={() => {
+                              setReplaceAsk(s.path);
+                              setReplaceError(null);
+                            }}
+                          >
+                            Sunucudaki sürümle değiştir
+                          </button>
+                        )}
+                        {replaceAsk === s.path && (
+                          <div className="m-confirm-inline" role="alertdialog" aria-label="Dosyayı değiştir">
+                            <p>
+                              Bozuk dosya telefonda yedek olarak saklanır ve yerine sunucudaki sürüm yazılır.
+                              Sunucuda bu dosya yoksa telefondan kalkar.
+                            </p>
+                            <div className="m-dialog-actions">
+                              <button
+                                type="button"
+                                className="m-btn m-btn-secondary"
+                                disabled={replaceBusy}
+                                onClick={() => setReplaceAsk(null)}
+                              >
+                                Vazgeç
+                              </button>
+                              <button
+                                type="button"
+                                className="m-btn m-btn-primary"
+                                disabled={replaceBusy}
+                                onClick={() => void handleReplace(s.path)}
+                              >
+                                {replaceBusy ? "Değiştiriliyor…" : "Değiştir"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
+                {replaceError && <div className="m-alert m-alert-error">{replaceError}</div>}
               </div>
             )}
 

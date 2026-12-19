@@ -513,6 +513,24 @@ try {
         !rawFiles.has("harcama/2026-12.json.tmp"),
     );
 
+    // Orphaned valid .tmp whose promotion rename fails: content is kept, not marked corrupt,
+    // and the next hydration finishes the promotion.
+    rawFiles.clear();
+    rawFiles.set("kurallar.json.tmp", JSON.stringify({ v: 7 }));
+    failNextRename = true;
+    const folderPromoteFail = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
+    const promoteFail = await folderPromoteFail.oku<{ v: number }>("kurallar.json");
+    check(
+      "valid orphaned .tmp stays readable when its promotion rename fails",
+      promoteFail.veri?.v === 7 && rawFiles.has("kurallar.json.tmp") && !rawFiles.has("kurallar.json"),
+    );
+    const folderPromoteRetry = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
+    const promoteRetry = await folderPromoteRetry.oku<{ v: number }>("kurallar.json");
+    check(
+      "next hydration finishes the failed promotion",
+      promoteRetry.veri?.v === 7 && rawFiles.has("kurallar.json") && !rawFiles.has("kurallar.json.tmp"),
+    );
+
     // Crash during Android rename leaving only a corrupt .tmp: kept as CorruptFile (never dropped/deleted)
     rawFiles.clear();
     rawFiles.set("hatirla.json.tmp", "{ truncated tmp");
@@ -652,6 +670,111 @@ try {
     await pcClient.sync(PC_CONFIG);
     check(
       "PC keeps hatirla.json intact while receiving valid kurallar.json update",
+      deepEqual(readJson(pcDir, "hatirla.json"), { notlar: ["önemli not"] }) &&
+        deepEqual(readJson(pcDir, "kurallar.json"), { v: 2 }),
+    );
+
+    // "Sunucudaki sürümle değiştir" while offline: nothing changes on disk.
+    const offlineSync = new PhoneSyncController({
+      folder: phoneFolderCorrupt,
+      state: phoneState,
+      secrets: phoneSecrets,
+      fetch: async () => {
+        throw new TypeError("fetch failed");
+      },
+      now: srv.now,
+      newId: () => randomUUID(),
+    });
+    let offlineReplaceThrew = false;
+    try {
+      await offlineSync.replaceWithServer(["hatirla.json"]);
+    } catch {
+      offlineReplaceThrew = true;
+    }
+    const backupsAfterOffline = [...rawFiles.keys()].filter((k) => k.endsWith(".corrupt"));
+    check(
+      "offline replace throws and leaves the corrupt file in place",
+      offlineReplaceThrew &&
+        rawFiles.get("hatirla.json") === "{ truncated mid-write" &&
+        backupsAfterOffline.length === 0 &&
+        (await phoneFolderCorrupt.corruptPaths()).includes("hatirla.json"),
+    );
+    check(
+      "a refused corrupt overwrite stays refused once the replace cycle ended",
+      !(await phoneFolderCorrupt.yaz("hatirla.json", { notlar: [] }, null)).ok,
+    );
+
+    // Online: the server version replaces it, the broken bytes are kept, nothing is pushed.
+    const replaced = await phoneSyncCorrupt.replaceWithServer(["hatirla.json"]);
+    const backups = [...rawFiles.keys()].filter((k) => /^hatirla\.json\.\d+\.corrupt$/.test(k));
+    const hatirlaNow = await phoneFolderCorrupt.oku<{ notlar: string[] }>("hatirla.json");
+    check(
+      "replaceWithServer writes the server version and keeps the broken bytes aside",
+      replaced !== null &&
+        deepEqual(hatirlaNow.veri, { notlar: ["önemli not"] }) &&
+        backups.length === 1 &&
+        rawFiles.get(backups[0]!) === "{ truncated mid-write",
+    );
+    check(
+      "replaceWithServer pushes nothing and clears the skipped list",
+      replaced !== null &&
+        replaced.captured === 0 &&
+        replaced.pushed === 0 &&
+        phoneSyncCorrupt.getStatus().skipped.length === 0,
+    );
+    const afterReplace = await phoneSyncCorrupt.syncNow({ rethrow: true });
+    check(
+      "the cycle after a replace is clean",
+      afterReplace !== null && afterReplace.captured === 0 && afterReplace.skipped.length === 0,
+    );
+    check(
+      "the backup is never listed or synced",
+      !(await phoneFolderCorrupt.asFileStore().list()).some((p) => p.endsWith(".corrupt")),
+    );
+
+    // A corrupt file the server never had leaves the phone, with no delete pushed.
+    rawFiles.set("yerel.json", "{ never synced");
+    const phoneFolderLocal = new VirtualFolder({ backend: createAtomicFileBackend(rawIo), now: srv.now });
+    const phoneSyncLocal = new PhoneSyncController({
+      folder: phoneFolderLocal,
+      state: phoneState,
+      secrets: phoneSecrets,
+      fetch: srv.fetch,
+      now: srv.now,
+      newId: () => randomUUID(),
+    });
+    const localReplace = await phoneSyncLocal.replaceWithServer(["yerel.json"]);
+    check(
+      "a corrupt file with no server copy is moved aside, pushing nothing",
+      localReplace !== null &&
+        localReplace.pushed === 0 &&
+        !rawFiles.has("yerel.json") &&
+        [...rawFiles.keys()].some((k) => /^yerel\.json\.\d+\.corrupt$/.test(k)) &&
+        (await phoneFolderLocal.corruptPaths()).length === 0,
+    );
+    const afterLocal = await phoneSyncLocal.syncNow({ rethrow: true });
+    check("no op follows for the moved-aside file", afterLocal !== null && afterLocal.captured === 0);
+
+    // "Sunucudan geri yükle" also replaces unreadable files.
+    rawFiles.set("kurallar.json", "{ broken again");
+    const phoneFolderRestore = new VirtualFolder({ backend: createAtomicFileBackend(rawIo), now: srv.now });
+    const phoneSyncRestore = new PhoneSyncController({
+      folder: phoneFolderRestore,
+      state: phoneState,
+      secrets: phoneSecrets,
+      fetch: srv.fetch,
+      now: srv.now,
+      newId: () => randomUUID(),
+    });
+    const restored = await phoneSyncRestore.restoreFromServer();
+    const kurallarRestored = await phoneFolderRestore.oku<{ v: number }>("kurallar.json");
+    check(
+      "restoreFromServer replaces corrupt files with the server version",
+      restored !== null && kurallarRestored.veri?.v === 2 && restored.skipped.length === 0,
+    );
+    await pcClient.sync(PC_CONFIG);
+    check(
+      "PC data unchanged after the phone's recovery",
       deepEqual(readJson(pcDir, "hatirla.json"), { notlar: ["önemli not"] }) &&
         deepEqual(readJson(pcDir, "kurallar.json"), { v: 2 }),
     );

@@ -131,6 +131,17 @@ export interface SyncCycleOptions {
    * yükle" and "Bu klasörle yeniden eşitle".
    */
   resetState?: boolean;
+  /**
+   * Take the server's version of exactly these files, dropping whatever is on
+   * disk for them: no ops are captured for them this cycle, Step 6 writes the
+   * target (server + outbox) even if they were skipped or quarantined, and
+   * `base` is set to what was written. A path the target does not have is
+   * removed from `base` without pushing a delete. The caller must move an
+   * unreadable file out of the way first: the write uses the disk version it
+   * read, and nothing is read from a corrupt file. Used on the phone for
+   * "Sunucudaki sürümle değiştir".
+   */
+  adoptServer?: { paths: string[] };
 }
 
 export interface WhoamiResponse {
@@ -268,6 +279,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_DELETE_RATIO = 0.25;
 const DEFAULT_MAX_DELETE_FILES = 50;
 const DEFAULT_MIN_DELETED_FILES = 3;
+/** Internal `skipped` reason for `adoptServer` paths; never reported in `SyncCycleResult.skipped`. */
+const ADOPT_REASON = "adopting server version";
 
 const textEncoder = new TextEncoder();
 const utf8Bytes = (s: string): number => textEncoder.encode(s).byteLength;
@@ -816,30 +829,48 @@ export class SyncClient {
     diskFiles: Record<string, JsonValue>,
     versions: Map<string, string>,
     skipped: Map<string, string>,
-  ): Promise<{ written: string[]; deleted: string[]; conflicts: string[] }> {
+    adopt: Set<string> = new Set(),
+  ): Promise<{ written: string[]; deleted: string[]; conflicts: string[]; adopted: Set<string> }> {
     const targetRecords = computeTargetRecords(state.server, state.outbox);
     const targetFiles = filesFromRecords(targetRecords);
 
-    const allPaths = [...new Set([...Object.keys(diskFiles), ...Object.keys(targetFiles)])].sort(
-      compareCodeUnits,
-    );
+    const allPaths = [
+      ...new Set([...Object.keys(diskFiles), ...Object.keys(targetFiles), ...adopt]),
+    ].sort(compareCodeUnits);
 
     const written: string[] = [];
     const deleted: string[] = [];
     const conflicts: string[] = [];
     const writeErrors: string[] = [];
+    /** `adopt` paths now holding the server's version (or gone, as on the server). */
+    const adopted = new Set<string>();
     let baseChanged = false;
 
     for (const path of allPaths) {
-      // Never write or delete a file that was skipped (corrupt, invalid, or quarantined).
-      if (skipped.has(path)) continue;
+      // Never write or delete a file that was skipped (corrupt, invalid, or
+      // quarantined), unless the user chose the server's version of it.
+      const adopting = adopt.has(path);
+      if (skipped.has(path) && !adopting) continue;
 
       const hasDisk = Object.prototype.hasOwnProperty.call(diskFiles, path);
       const hasTarget = Object.prototype.hasOwnProperty.call(targetFiles, path);
 
+      if (adopting && !hasTarget && !hasDisk) {
+        // The server has no such file and the local one was moved aside: forget it.
+        removeFileFromBase(state.base, path);
+        baseChanged = true;
+        adopted.add(path);
+        continue;
+      }
+
       if (hasTarget) {
         const targetContent = targetFiles[path]!;
         if (hasDisk && deepEqual(targetContent, diskFiles[path])) {
+          if (adopting) {
+            replaceFileInBase(state.base, path, recordsFromFile(path, targetContent));
+            baseChanged = true;
+            adopted.add(path);
+          }
           continue;
         }
         const expectedVersion = hasDisk ? (versions.get(path) ?? null) : null;
@@ -849,6 +880,7 @@ export class SyncClient {
           // Set base for this file to the exact records of what was written to disk.
           replaceFileInBase(state.base, path, recordsFromFile(path, targetContent));
           baseChanged = true;
+          if (adopting) adopted.add(path);
         } else if (res.conflict) {
           conflicts.push(path);
         } else {
@@ -861,6 +893,7 @@ export class SyncClient {
           deleted.push(path);
           removeFileFromBase(state.base, path);
           baseChanged = true;
+          if (adopting) adopted.add(path);
         } else if (res.conflict) {
           conflicts.push(path);
         } else {
@@ -877,7 +910,7 @@ export class SyncClient {
       throw new Error(`Failed to write synced files: ${writeErrors.join("; ")}`);
     }
 
-    return { written, deleted, conflicts };
+    return { written, deleted, conflicts, adopted };
   }
 
   private async runCycle(config: SyncConfig, opts: SyncCycleOptions = {}): Promise<SyncCycleResult> {
@@ -932,6 +965,13 @@ export class SyncClient {
     const skipped = new Map<string, string>();
     const { diskFiles, versions, diskRecords } = await this.readDisk(skipped);
     const clientTime = new Date(this.deps.now()).toISOString();
+
+    // Files taking the server's version capture nothing: treat them as skipped
+    // for every capture step; Step 6 still writes them (see applyTargetToDisk).
+    const adopt = new Set((opts.adoptServer?.paths ?? []).filter(isSyncedPath));
+    for (const p of adopt) {
+      if (!skipped.has(p)) skipped.set(p, ADOPT_REASON);
+    }
 
     let state: SyncState;
     let bootstrapped: "seed" | "state" | null = null;
@@ -1061,7 +1101,11 @@ export class SyncClient {
       if (state.quarantined) {
         for (const [qPath, q] of Object.entries(state.quarantined)) {
           const curVer = versions.get(qPath);
-          if (curVer !== undefined && curVer === q.version) {
+          if (adopt.has(qPath)) {
+            // The user chose the server's version over the quarantined local edit.
+            delete state.quarantined[qPath];
+            stateMetaChanged = true;
+          } else if (curVer !== undefined && curVer === q.version) {
             if (!skipped.has(qPath)) skipped.set(qPath, q.reason);
           } else {
             delete state.quarantined[qPath];
@@ -1108,14 +1152,16 @@ export class SyncClient {
     }
 
     // Steps 5 & 6: Target T = server + pending outbox; write changed files conditionally.
-    const { written, deleted, conflicts } = await this.applyTargetToDisk(
+    const { written, deleted, conflicts, adopted } = await this.applyTargetToDisk(
       state,
       diskFiles,
       versions,
       skipped,
+      adopt,
     );
 
     const skippedList: SkippedFile[] = [...skipped.entries()]
+      .filter(([path, reason]) => reason !== ADOPT_REASON && !adopted.has(path))
       .sort(([a], [b]) => compareCodeUnits(a, b))
       .map(([path, reason]) => ({ path, reason }));
 

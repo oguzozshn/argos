@@ -515,6 +515,27 @@
   font-size: var(--y5);
 }
 
+.m-skipped-list li {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.m-btn-small {
+  min-height: 40px;
+  margin-top: 6px;
+  font-size: var(--y5);
+}
+
+.m-confirm-inline {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.m-confirm-inline p {
+  margin: 0;
+}
+
 .m-danger-zone {
   padding-top: 8px;
   border-top: 1px solid var(--cizgi);

@@ -146,6 +146,7 @@ function formatSyncError(e: unknown): string {
 
 export class PhoneSyncController {
   private readonly client: SyncClient;
+  private readonly folder: VirtualFolder;
   private readonly secrets: SecureStore;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
@@ -170,6 +171,7 @@ export class PhoneSyncController {
   };
 
   constructor(deps: PhoneSyncDeps) {
+    this.folder = deps.folder;
     this.secrets = deps.secrets;
     this.now = deps.now ?? (() => Date.now());
     this.pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_MS;
@@ -291,6 +293,7 @@ export class PhoneSyncController {
       const res = await this.client.sync(config, {
         allowMassDelete: opts?.allowMassDelete,
         resetState: opts?.resetState,
+        adoptServer: opts?.adoptServer,
       });
       this.activeCycles = Math.max(0, this.activeCycles - 1);
       this.consecutiveFailures = 0;
@@ -345,8 +348,47 @@ export class PhoneSyncController {
     return this.syncNow({ allowMassDelete: { paths } });
   }
 
-  /** Recovery action "Sunucudan geri yükle": resets state and merges from server (deletes nothing). */
+  /**
+   * Recovery action "Sunucudan geri yükle": resets state and merges from the
+   * server (deletes nothing). Unreadable files take the server's version too.
+   */
   restoreFromServer(): Promise<SyncCycleResult | null> {
-    return this.syncNow({ resetState: true });
+    return this.adoptServerFor(null, { resetState: true });
+  }
+
+  /**
+   * "Sunucudaki sürümle değiştir" for unreadable files: each broken file is
+   * kept as `<path>.<time>.corrupt` and the server's version is written in
+   * its place; a file the server does not have leaves the phone. Nothing is
+   * pushed for these files. If the cycle fails, nothing changed on disk.
+   */
+  replaceWithServer(paths: string[]): Promise<SyncCycleResult | null> {
+    return this.adoptServerFor(paths, { rethrow: true });
+  }
+
+  private async adoptServerFor(
+    paths: string[] | null,
+    opts: { resetState?: boolean; rethrow?: boolean },
+  ): Promise<SyncCycleResult | null> {
+    const corrupt = await this.folder.corruptPaths();
+    const targets = paths === null ? corrupt : paths.filter((p) => corrupt.includes(p));
+    if (targets.length === 0) {
+      return opts.resetState ? this.syncNow(opts) : null;
+    }
+    this.folder.allowCorruptOverwrite(targets);
+    let res: SyncCycleResult | null;
+    try {
+      res = await this.syncNow({ ...opts, adoptServer: { paths: targets } });
+    } finally {
+      this.folder.clearCorruptOverwrite();
+    }
+    if (res) {
+      // No server copy: the cycle dropped it from `base`, so it can leave the phone now.
+      const still = new Set(await this.folder.corruptPaths());
+      for (const p of targets) {
+        if (still.has(p)) await this.folder.setAside(p);
+      }
+    }
+    return res;
   }
 }

@@ -87,9 +87,10 @@ const STATE_TMP = "sync-state.json.tmp";
 /**
  * Durable atomic `FileBackend` backed by Capacitor `Filesystem` under `Directory.Data/data`.
  * Files survive restarts and app updates and are not subject to WebView cache eviction.
- * Writes go through `<path>.tmp` + `Filesystem.rename`; stray `*.tmp` files are cleaned on
- * hydration; unreadable `.json` files stay in the map as corrupt entries so sync skips them
- * instead of pushing deletes across devices.
+ * Writes go through `<path>.tmp` + `Filesystem.rename`. On hydration an orphaned `x.json.tmp`
+ * whose target is missing is promoted to `x.json` (or kept as corrupt if it does not parse),
+ * and a `.tmp` is deleted only when its target exists. Unreadable `.json` files stay in the
+ * map as corrupt entries so sync skips them instead of pushing deletes across devices.
  */
 export function createCapacitorFileBackend(): FileBackend {
   if (!Capacitor.isNativePlatform()) {
@@ -124,6 +125,18 @@ export function createCapacitorFileBackend(): FileBackend {
         const m = loadMap();
         m.delete(path);
         saveMap(m);
+      },
+      setAside: async (path, backupPath) => {
+        const m = loadMap();
+        const entry = m.get(path);
+        if (!entry) throw new Error(`ENOENT: ${path}`);
+        m.delete(path);
+        saveMap(m);
+        try {
+          window.localStorage.setItem(`${KEY}:${backupPath}`, JSON.stringify(entry));
+        } catch {
+          // Ignore quota errors in browser preview.
+        }
       },
     };
   }

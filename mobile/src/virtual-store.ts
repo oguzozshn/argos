@@ -55,6 +55,12 @@ export interface FileBackend {
   saveFile(path: string, file: StoredFile): Promise<void>;
   /** Removes one file durably (idempotent when already absent). */
   deleteFile(path: string): Promise<void>;
+  /**
+   * Moves the file at `path` out of the synced set, keeping its bytes as
+   * `backupPath` (a name that does not end in `.json`, so it is never listed
+   * or synced again).
+   */
+  setAside(path: string, backupPath: string): Promise<void>;
 }
 
 export interface RawFsEntry {
@@ -122,17 +128,21 @@ export function createAtomicFileBackend(io: RawFsIo, now: () => number = () => D
           // Android's Filesystem.rename deletes the destination before renameTo;
           // a crash between those calls leaves only `x.json.tmp`.
           const mtime = typeof entry.mtime === "number" && entry.mtime > 0 ? entry.mtime : now();
+          let content: JsonValue;
           try {
             const text = await io.readText(childRel);
-            const content = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as JsonValue;
-            await io.rename(childRel, targetRel);
-            out.set(targetRel, { content, mtime });
+            content = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as JsonValue;
           } catch (err) {
             out.set(targetRel, {
               corrupt: err instanceof Error ? err.message : String(err),
               mtime,
             });
+            continue;
           }
+          // The content is good even if the rename fails: keep it, and the next
+          // hydration (or the next save of this path) puts the file in place.
+          await io.rename(childRel, targetRel).catch(() => undefined);
+          out.set(targetRel, { content, mtime });
         }
       } else if (entry.name.endsWith(".tmp")) {
         const targetName = entry.name.slice(0, -4);
@@ -169,6 +179,10 @@ export function createAtomicFileBackend(io: RawFsIo, now: () => number = () => D
       } catch {
         // Already absent.
       }
+    },
+
+    async setAside(path: string, backupPath: string): Promise<void> {
+      await io.rename(path, backupPath);
     },
   };
 }
@@ -209,6 +223,16 @@ export class InMemoryFileBackend implements FileBackend {
   }
 
   async deleteFile(path: string): Promise<void> {
+    this.files.delete(path);
+  }
+
+  /** Files moved aside with `setAside`, by backup path (for tests). */
+  readonly asideFiles = new Map<string, StoredEntry>();
+
+  async setAside(path: string, backupPath: string): Promise<void> {
+    const entry = this.files.get(path);
+    if (!entry) throw new Error(`ENOENT: ${path}`);
+    this.asideFiles.set(backupPath, entry);
     this.files.delete(path);
   }
 }
@@ -361,6 +385,51 @@ export class VirtualFolder {
     return out.sort((a, b) => a.localeCompare(b, "tr"));
   }
 
+  /** Paths of synced files that exist on storage but cannot be read. */
+  async corruptPaths(): Promise<string[]> {
+    const map = await this.ensureLoaded();
+    return [...map.entries()]
+      .filter(([path, entry]) => isCorruptEntry(entry) && isSyncedPath(path))
+      .map(([path]) => path)
+      .sort(compareCodeUnits);
+  }
+
+  /** Unreadable files that sync may replace with the server's version (see `allowCorruptOverwrite`). */
+  private readonly corruptOverwrite = new Set<string>();
+
+  /**
+   * Lets the next sync writes replace these unreadable files (each one's bytes
+   * are kept as `<path>.<time>.corrupt` first). Pair with `adoptServer` for the
+   * same paths, and clear it with `clearCorruptOverwrite` after the cycle.
+   */
+  allowCorruptOverwrite(paths: string[]): void {
+    for (const p of paths) this.corruptOverwrite.add(normalizePath(p));
+  }
+
+  clearCorruptOverwrite(): void {
+    this.corruptOverwrite.clear();
+  }
+
+  /**
+   * Moves a file out of the synced set, keeping its bytes as
+   * `<path>.<time>.corrupt`. Not a local edit: it triggers no sync. Only for a
+   * file `base` no longer holds (for example after an `adoptServer` cycle
+   * found no server copy), or the next cycle would push a delete for it.
+   * Returns the backup path.
+   */
+  async setAside(yol: string): Promise<string> {
+    const norm = normalizePath(yol);
+    return this.enqueue(norm, async () => {
+      const map = await this.ensureLoaded();
+      if (!map.has(norm)) throw new Error(`Dosya yok: ${norm}`);
+      const backup = `${norm}.${this.now()}.corrupt`;
+      await this.backend.setAside(norm, backup);
+      map.delete(norm);
+      this.emit({ yol: norm, tur: "silindi" });
+      return backup;
+    });
+  }
+
   async sil(yol: string): Promise<{ ok: boolean }> {
     const norm = normalizePath(yol);
     return this.enqueue(norm, async () => {
@@ -399,13 +468,20 @@ export class VirtualFolder {
     return this.enqueue(norm, async () => {
       try {
         const map = await this.ensureLoaded();
-        const existing = map.get(norm);
+        let existing = map.get(norm);
         if (existing && isCorruptEntry(existing)) {
-          return {
-            ok: false,
-            sebep: "hata",
-            mesaj: `Bozuk dosya üzerine yazılamadı (${norm}): ${existing.corrupt}`,
-          };
+          // Only sync may replace an unreadable file, and only one the user chose
+          // to replace with the server's version; its bytes are kept aside first.
+          if (origin !== "sync" || beklenenMtime !== null || !this.corruptOverwrite.has(norm)) {
+            return {
+              ok: false,
+              sebep: "hata",
+              mesaj: `Bozuk dosya üzerine yazılamadı (${norm}): ${existing.corrupt}`,
+            };
+          }
+          await this.backend.setAside(norm, `${norm}.${this.now()}.corrupt`);
+          map.delete(norm);
+          existing = undefined;
         }
         const diskMtime = existing?.mtime ?? null;
         if (diskMtime !== beklenenMtime) {
