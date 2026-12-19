@@ -10,6 +10,7 @@ import { deleteProjectFromArgos, deleteTaskFromArgos, syncNow, syncStatus, write
 import { bugunIso } from "../ortak/plan";
 import { bildirimGoster } from "./bildirim";
 import { yedekKlasorunuAc } from "./yedek";
+import { gunlukAnahtari } from "./gunluk-anahtar";
 
 /**
  * Arayüzün dosya sistemine tek kapısı. Renderer'da `fs` yok, `nodeIntegration`
@@ -77,6 +78,9 @@ export function ipcKur(): void {
   );
   ipcMain.handle(KANAL.veriListele, (_o, klasor: string) => listele(klasor));
   ipcMain.handle(KANAL.veriSil, (_o, yol: string) => sil(yol));
+  ipcMain.handle(KANAL.gunlukAnahtarOku, () => gunlukAnahtari.oku());
+  ipcMain.handle(KANAL.gunlukAnahtarYaz, (_o, ham: string) => gunlukAnahtari.yaz(ham));
+  ipcMain.handle(KANAL.gunlukAnahtarSil, () => gunlukAnahtari.sil());
 
   // Tema kararı arayüzde verilir (sistem takibi orada). Ana sürecin işi
   // yalnızca pencere düğmelerinin zeminini aynı renge çekmek.

@@ -1,5 +1,6 @@
 // Explicit .ts extensions: this file also runs under plain Node (araclar/mobile-bridge-test.mts).
 import type { ArgosApi, Ortam } from "../../src/ortak/tipler.ts";
+import type { SecureStore } from "./phone-sync.ts";
 import type { PhoneTodoistController } from "./phone-todoist.ts";
 import type { VirtualFolder } from "./virtual-store.ts";
 
@@ -24,7 +25,14 @@ export interface PhoneBridgeDeps {
   applyTheme?: (theme: "acik" | "koyu") => Promise<void>;
   /** Hands a generated file to the Android share sheet. */
   shareFile?: (name: string, content: string, mime: string) => Promise<void>;
+  /** Keystore-backed store; keeps the Günlük data key on this phone. */
+  secrets?: SecureStore;
+  /** Fingerprint / screen lock check before Günlük opens. */
+  verifyUser?: () => Promise<boolean>;
 }
+
+/** Secure-store key of the Günlük data key. */
+export const JOURNAL_KEY = "argos.gunlukKey";
 
 const noop = (): void => undefined;
 const noopUnsub = (): (() => void) => noop;
@@ -48,6 +56,17 @@ export function createPhoneBridge(deps: PhoneBridgeDeps): ArgosApi {
     klasorSec: async () => null,
 
     ...(deps.shareFile ? { dosyaPaylas: deps.shareFile } : {}),
+
+    ...(deps.secrets
+      ? {
+          gunlukAnahtari: {
+            oku: () => deps.secrets!.get(JOURNAL_KEY),
+            yaz: (ham: string) => deps.secrets!.set(JOURNAL_KEY, ham),
+            sil: () => deps.secrets!.remove(JOURNAL_KEY),
+            ...(deps.verifyUser ? { dogrula: deps.verifyUser } : {}),
+          },
+        }
+      : {}),
 
     // On phone, open the settings screen so the user can enter/change their Todoist token.
     gizliSec: async () => {

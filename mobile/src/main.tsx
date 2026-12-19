@@ -12,6 +12,7 @@ import {
   nativeFetchLike,
   notifyLocal,
   shareGeneratedFile,
+  verifyDeviceUser,
 } from "./capacitor-backends";
 import { createPhoneBridge } from "./phone-bridge";
 import { PhoneSyncController } from "./phone-sync";
@@ -62,6 +63,8 @@ window.argos = createPhoneBridge({
   openSettings: () => openSettingsCallback(),
   notify: notifyLocal,
   shareFile: shareGeneratedFile,
+  secrets,
+  verifyUser: verifyDeviceUser,
   applyTheme: applyStatusBarTheme,
 });
 

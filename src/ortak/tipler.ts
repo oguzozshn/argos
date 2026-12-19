@@ -155,6 +155,21 @@ export interface ArgosApi {
     listele(klasor: string): Promise<string[]>;
     sil(yol: string): Promise<{ ok: boolean }>;
   };
+  /**
+   * The Günlük data key (base64) remembered on this device, outside the data
+   * folder: Windows safeStorage on the desktop, the Android Keystore on the
+   * phone. Absent where no secure store exists (browser preview).
+   */
+  gunlukAnahtari?: {
+    oku(): Promise<string | null>;
+    yaz(ham: string): Promise<void>;
+    sil(): Promise<void>;
+    /**
+     * Phone only: fingerprint or screen lock before Günlük opens. True when
+     * the person is verified, or when the phone has no lock to check.
+     */
+    dogrula?(): Promise<boolean>;
+  };
   /** Veri klasöründeki dışarıdan gelen değişiklikleri dinler; abonelik iptali döner. */
   degisimDinle(geriCagri: (olay: DegisimOlayi) => void): () => void;
   /** Pencere düğmelerinin zemini yerel kaplamadır; temayla birlikte o da döner. */
@@ -264,6 +279,9 @@ export const KANAL = {
   veriYaz: "veri:yaz",
   veriListele: "veri:listele",
   veriSil: "veri:sil",
+  gunlukAnahtarOku: "gunluk:anahtar-oku",
+  gunlukAnahtarYaz: "gunluk:anahtar-yaz",
+  gunlukAnahtarSil: "gunluk:anahtar-sil",
   ortam: "ortam",
   degisim: "veri:degisti",
   tema: "tema:uygula",

@@ -27,6 +27,12 @@ const argos: ArgosApi = {
     sil: (yol: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(KANAL.veriSil, yol),
   },
 
+  gunlukAnahtari: {
+    oku: (): Promise<string | null> => ipcRenderer.invoke(KANAL.gunlukAnahtarOku),
+    yaz: (ham: string): Promise<void> => ipcRenderer.invoke(KANAL.gunlukAnahtarYaz, ham),
+    sil: (): Promise<void> => ipcRenderer.invoke(KANAL.gunlukAnahtarSil),
+  },
+
   temaUygula: (tema: "acik" | "koyu"): Promise<void> => ipcRenderer.invoke(KANAL.tema, tema),
 
   todoist: {
