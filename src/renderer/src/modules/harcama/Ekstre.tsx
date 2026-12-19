@@ -41,6 +41,23 @@ const EN_FAZLA_SATIR = 300;
 
 const XLSX_DESENI = /\.(xlsx|xlsm)$/i;
 
+/**
+ * Accepted statement files. The Android WebView turns extensions into MIME
+ * types through the phone's own table, which names CSV either "text/csv" or
+ * "text/comma-separated-values"; listing both keeps bank files selectable.
+ */
+const EKSTRE_TURLERI = [
+  ".csv",
+  ".txt",
+  ".xlsx",
+  ".xlsm",
+  "text/csv",
+  "text/comma-separated-values",
+  "text/plain",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel.sheet.macroEnabled.12",
+].join(",");
+
 export function Ekstre() {
   const defter = useHarcama(true);
   const ekstre = useEkstre(defter.tanimlar.kategoriler, defter.yuklendi);
@@ -325,7 +342,7 @@ export function Ekstre() {
                   <input
                     className={s.gizliGiris}
                     type="file"
-                    accept=".csv,.txt,.xlsx,.xlsm"
+                    accept={EKSTRE_TURLERI}
                     onChange={(e) => void dosyaSecildi(e)}
                   />
                   <span className={s.dosyaDugme}>Dosya seç</span>
