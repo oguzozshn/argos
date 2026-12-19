@@ -78,26 +78,29 @@ export interface RawFsIo {
  * Builds an atomic `FileBackend` over raw filesystem primitives:
  * - `saveFile` writes `<path>.tmp` then renames over `<path>` so an
  *   interrupted write never leaves a truncated target file.
- * - `loadAll` cleans up stray `*.tmp` files and keeps unreadable/corrupt
- *   `.json` files as `CorruptFile` entries so sync skips them rather than
- *   treating them as deleted.
+ * - `loadAll` promotes orphaned valid `x.json.tmp` files (left if a crash
+ *   happens after Android deletes the destination before `renameTo`), keeps
+ *   unreadable `.json` / orphaned `.json.tmp` files as `CorruptFile` entries
+ *   so sync skips them rather than pushing deletes, deletes a `.tmp` only when
+ *   its target exists, and propagates subfolder `readdir` errors.
  */
 export function createAtomicFileBackend(io: RawFsIo, now: () => number = () => Date.now()): FileBackend {
   async function walk(relDir: string, out: Map<string, StoredEntry>): Promise<void> {
     let entries: RawFsEntry[];
     try {
       entries = await io.readdir(relDir);
-    } catch {
-      return;
+    } catch (err) {
+      if (relDir === "" && !(await io.existsDir())) return;
+      throw err;
     }
+
+    const fileNames = new Set(entries.filter((e) => e.type === "file").map((e) => e.name));
+
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
       if (entry.type === "directory") {
         await walk(childRel, out);
-      } else if (entry.name.endsWith(".tmp")) {
-        // Best-effort cleanup of interrupted atomic writes.
-        await io.deleteFile(childRel).catch(() => undefined);
       } else if (entry.name.endsWith(".json")) {
         const mtime = typeof entry.mtime === "number" && entry.mtime > 0 ? entry.mtime : now();
         try {
@@ -109,6 +112,32 @@ export function createAtomicFileBackend(io: RawFsIo, now: () => number = () => D
             corrupt: err instanceof Error ? err.message : String(err),
             mtime,
           });
+        }
+      } else if (entry.name.endsWith(".json.tmp")) {
+        const targetName = entry.name.slice(0, -4);
+        const targetRel = relDir ? `${relDir}/${targetName}` : targetName;
+        if (fileNames.has(targetName)) {
+          await io.deleteFile(childRel).catch(() => undefined);
+        } else {
+          // Android's Filesystem.rename deletes the destination before renameTo;
+          // a crash between those calls leaves only `x.json.tmp`.
+          const mtime = typeof entry.mtime === "number" && entry.mtime > 0 ? entry.mtime : now();
+          try {
+            const text = await io.readText(childRel);
+            const content = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as JsonValue;
+            await io.rename(childRel, targetRel);
+            out.set(targetRel, { content, mtime });
+          } catch (err) {
+            out.set(targetRel, {
+              corrupt: err instanceof Error ? err.message : String(err),
+              mtime,
+            });
+          }
+        }
+      } else if (entry.name.endsWith(".tmp")) {
+        const targetName = entry.name.slice(0, -4);
+        if (fileNames.has(targetName)) {
+          await io.deleteFile(childRel).catch(() => undefined);
         }
       }
     }

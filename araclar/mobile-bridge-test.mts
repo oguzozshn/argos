@@ -493,12 +493,77 @@ try {
       JSON.parse(rawFiles.get("kurallar.json")!).v === 1 && rawFiles.has("kurallar.json.tmp"),
     );
 
-    // Next hydration cleans up stray .tmp and reads intact kurallar.json
+    // Next hydration cleans up stray .tmp when target exists and reads intact kurallar.json
     const folder2 = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
     const afterRestart = await folder2.oku<{ v: number }>("kurallar.json");
     check(
       "hydration recovers intact target and cleans up stray .tmp",
       afterRestart.veri?.v === 1 && !rawFiles.has("kurallar.json.tmp"),
+    );
+
+    // Crash during Android rename (destination deleted, only valid .tmp left): promoted via rename
+    rawFiles.clear();
+    rawFiles.set("harcama/2026-12.json.tmp", JSON.stringify({ ay: "2026-12", islemler: [] }));
+    const folderPromoted = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
+    const promoted = await folderPromoted.oku<{ ay: string }>("harcama/2026-12.json");
+    check(
+      "orphaned valid .tmp with missing target is promoted to target via rename",
+      promoted.veri?.ay === "2026-12" &&
+        rawFiles.has("harcama/2026-12.json") &&
+        !rawFiles.has("harcama/2026-12.json.tmp"),
+    );
+
+    // Crash during Android rename leaving only a corrupt .tmp: kept as CorruptFile (never dropped/deleted)
+    rawFiles.clear();
+    rawFiles.set("hatirla.json.tmp", "{ truncated tmp");
+    const folderCorruptTmp = new VirtualFolder({ backend: createAtomicFileBackend(rawIo) });
+    let corruptTmpOkuThrew = false;
+    try {
+      await folderCorruptTmp.oku("hatirla.json");
+    } catch {
+      corruptTmpOkuThrew = true;
+    }
+    const corruptTmpStore = folderCorruptTmp.asFileStore();
+    let corruptTmpReadThrew = false;
+    try {
+      await corruptTmpStore.read("hatirla.json");
+    } catch {
+      corruptTmpReadThrew = true;
+    }
+    check(
+      "orphaned corrupt .tmp with missing target stays listed as corrupt and is not deleted",
+      corruptTmpOkuThrew &&
+        corruptTmpReadThrew &&
+        (await corruptTmpStore.list()).includes("hatirla.json") &&
+        rawFiles.has("hatirla.json.tmp"),
+    );
+
+    // Subfolder readdir error propagates instead of silently dropping files, and recovers on retry
+    rawFiles.clear();
+    rawFiles.set("kurallar.json", JSON.stringify({ v: 1 }));
+    rawFiles.set("harcama/2026-12.json", JSON.stringify({ ay: "2026-12" }));
+    let failSubfolderReaddir = true;
+    const flakySubIo: RawFsIo = {
+      ...rawIo,
+      readdir: async (relDir: string) => {
+        if (relDir === "harcama" && failSubfolderReaddir) {
+          failSubfolderReaddir = false;
+          throw new Error("EIO reading subfolder");
+        }
+        return rawIo.readdir(relDir);
+      },
+    };
+    const folderSubErr = new VirtualFolder({ backend: createAtomicFileBackend(flakySubIo) });
+    let subErrThrew = false;
+    try {
+      await folderSubErr.oku("harcama/2026-12.json");
+    } catch {
+      subErrThrew = true;
+    }
+    const subRetry = await folderSubErr.oku<{ ay: string }>("harcama/2026-12.json");
+    check(
+      "subfolder readdir error propagates instead of dropping files and retries cleanly",
+      subErrThrew && subRetry.veri?.ay === "2026-12",
     );
 
     // Corrupt file on phone is kept as unreadable, skipped by sync, and NOT deleted on PC/server
