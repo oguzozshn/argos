@@ -34,6 +34,7 @@ import {
   type KuyrukSonucu,
 } from "../../src/ortak/bot.ts";
 import type { TodoistGorev } from "../../src/ortak/tipler.ts";
+import { gunEkle } from "../../src/ortak/gun.ts";
 import { bugunVeGecikmis, hizliEkle, kapat } from "../../src/main/todoist-cekirdek.ts";
 import {
   dugmeyiCevapla,
@@ -92,7 +93,7 @@ export default {
     const bugun = bugunIstanbul();
     // Günde bir sabah özeti; aradaki turlar yaklaşan slotlara bakar.
     if (olay.cron === "0 5 * * *") {
-      const g = await gunIcerik(env, bugun);
+      const g = await gunIcerik(env, bugun, bugun);
       await gonder(env.TELEGRAM_TOKEN, env.SAHIP_CHAT_ID, g.metin, g.klavye);
       // Komut menüsü Telegram'da duruyor, dağıtımla güncellenmiyor. Günde bir
       // yazılıyor ki KOMUTLAR'a eklenen komut menüde eksik kalmasın. Özet
@@ -301,7 +302,7 @@ async function mesaj(env: Env, updateId: number, chatId: number, metin: string):
       await yaz(kacis(k.mesaj));
       return;
     case "bugun": {
-      const g = await gunIcerik(env, bugun);
+      const g = await gunIcerik(env, bugun, bugun);
       await yaz(g.metin, g.klavye);
       return;
     }
@@ -380,8 +381,9 @@ async function mesaj(env: Env, updateId: number, chatId: number, metin: string):
 }
 
 /**
- * Düğmeler: `gun:<iso>` mesajı bugünün güncel görünümüyle yerinde yeniler
- * (eski sohbet mesajlarındaki farklı tarihli düğmeler de bugüne döner).
+ * Düğmeler: `gor:<iso>` mesajı o günün görünümüyle yerinde yeniler (Önceki
+ * gün / Sonraki gün / Yenile). `gun:<iso>` her zaman bugüne döner — sohbette
+ * duran eski mesajlardaki ve hatırlatmalardaki "Bugün" düğmeleri için.
  *
  * `slot:` yalnız tek slotluk hatırlatma mesajında üretilir: orada hangi işin
  * kastedildiği açık, gün listesindeki gibi kırpılmış bir seçim yok. Gün
@@ -401,6 +403,8 @@ async function dugme(
   }
   const bugun = bugunIstanbul();
   let cevap = "Güncellendi";
+  // Gezinme düğmesi istenen günü gösterir; diğer her düğme bugüne döner.
+  const gosterilecek = tur === "gor" ? tarih : bugun;
 
   if (tur === "gorev" && deger) {
     try {
@@ -441,28 +445,32 @@ async function dugme(
     cevap = "⏳ İşaretlendi — Argos açılınca plana işlenecek";
   }
 
-  const g = await gunIcerik(env, bugun);
+  const g = await gunIcerik(env, gosterilecek, bugun);
   await duzenle(env.TELEGRAM_TOKEN, chatId, q.message.message_id, g.metin, g.klavye);
   await dugmeyiCevapla(env.TELEGRAM_TOKEN, q.id, cevap);
 }
 
 /**
- * Mesajın düğmesi yalnız yenileme — bot yalnızca bugünü gösterir.
- * İşler zaten mesajın gövdesinde yazıyor; kapatma `/kapat <ad>` ile.
+ * Günler arasında gezinme: Önceki / Sonraki gün ve ortada Yenile (bugünse)
+ * ya da Bugün (başka bir gündeyken). İşler mesajın gövdesinde yazıyor;
+ * kapatma `/kapat <ad>` ile.
  */
-function gunKlavyesi(bugun: string): Klavye {
-  return [[{ text: "🔄 Yenile", callback_data: `gun:${bugun}` }]];
+function gunKlavyesi(tarih: string, bugun: string): Klavye {
+  return [
+    [
+      { text: "◀ Önceki gün", callback_data: `gor:${gunEkle(tarih, -1)}` },
+      tarih === bugun
+        ? { text: "🔄 Yenile", callback_data: `gor:${bugun}` }
+        : { text: "📅 Bugün", callback_data: `gor:${bugun}` },
+      { text: "Sonraki gün ▶", callback_data: `gor:${gunEkle(tarih, 1)}` },
+    ],
+  ];
 }
 
-/** Bugünün mesajı ve düğmesi: KV'deki görünüm + kuyruk + canlı Todoist. */
-async function gunIcerik(env: Env, bugun: string): Promise<{ metin: string; klavye: Klavye }> {
-  const [anlik, kuyruk, gorevler] = await Promise.all([
-    env.ARGOS.get<Anlik>(ANLIK, "json"),
-    bekleyenler(env),
-    gununGorevleri(env),
-  ]);
-  const hepsi = "hata" in gorevler ? gorevler : [...gorevler, ...localTasksForDay(anlik, bugun, bugun, kuyruk)];
-  return { metin: gunMesaji(bugun, bugun, anlik, hepsi, kuyruk), klavye: gunKlavyesi(bugun) };
+/** Bir günün mesajı ve düğmeleri: KV'deki görünüm + kuyruk. Todoist görevleri yok. */
+async function gunIcerik(env: Env, tarih: string, bugun: string): Promise<{ metin: string; klavye: Klavye }> {
+  const [anlik, kuyruk] = await Promise.all([env.ARGOS.get<Anlik>(ANLIK, "json"), bekleyenler(env)]);
+  return { metin: gunMesaji(tarih, bugun, anlik, kuyruk), klavye: gunKlavyesi(tarih, bugun) };
 }
 
 /**

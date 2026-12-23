@@ -1,5 +1,6 @@
 // Uzantılar açık: bu dosya düz Node ile de koşuyor (araclar/bot-argos-testi.mts).
 import {
+  ANLIK_GECMIS_GUN,
   ANLIK_GUN_SAYISI,
   anlikKur,
   applyLocalTaskClose,
@@ -98,6 +99,8 @@ export async function anlikUret(kok: string, bugun: string, simdi: string): Prom
       bugun,
       hatirla ? { maddeler: hatirla.maddeler ?? [], gunlukAdet: kurallar?.hatirla?.gunlukAdet ?? 3 } : null,
       simdi,
+      ANLIK_GUN_SAYISI,
+      ANLIK_GECMIS_GUN,
     ),
     yerelGorevler: localTasksSnapshot(yerel, bugun),
     hatirlatmalar: upcomingReminders(

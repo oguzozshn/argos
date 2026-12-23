@@ -59,10 +59,13 @@ export interface Anlik {
 }
 
 export const ANLIK_GUN_SAYISI = 14;
+/** Telegram'da "Önceki gün" ile bakılabilsin diye geriye doğru da bu kadar gün gider. */
+export const ANLIK_GECMIS_GUN = 7;
 
 /**
- * Bugünden başlayarak `gunSayisi` günün görünümü. Hafta dosyası olmayan
- * günler görünüme girmez; mesaj "plan yüklenmemiş" der.
+ * Bugünden başlayarak `gunSayisi` günün görünümü; `gecmisGun` verilirse
+ * öncesindeki o kadar gün de girer. Hafta dosyası olmayan günler görünüme
+ * girmez; mesaj "plan yüklenmemiş" der.
  *
  * Taşınmış slotlar gösterilmez — başka güne gitmişler, orada görünüyorlar.
  * Alışkanlık beklentisi takvimle aynı: `beklenenGunler` yoksa her gün.
@@ -73,9 +76,10 @@ export function anlikKur(
   hatirla: { maddeler: HatirlaMaddesi[]; gunlukAdet: number } | null,
   simdi: string,
   gunSayisi = ANLIK_GUN_SAYISI,
+  gecmisGun = 0,
 ): Anlik {
   const gunler: Record<string, AnlikGun> = {};
-  for (let i = 0; i < gunSayisi; i++) {
+  for (let i = -gecmisGun; i < gunSayisi; i++) {
     const iso = gunEkle(bugun, i);
     const bulunan = gunuBul(haftalar, iso);
     if (!bulunan) continue;
@@ -606,17 +610,15 @@ export function guncellemeMetni(zaman: string, bugun: string): string {
 }
 
 /**
- * Bir günün Telegram mesajı (HTML kipi).
- *
- * `gorevler` o güne düşen Todoist görevleri; bugünse gecikmişler de gelir
- * ve işaretlenir. `bekleyenler` Worker kuyruğunda duran, Argos'a henüz
+ * Bir günün Telegram mesajı (HTML kipi): o günün planı, alışkanlıkları ve
+ * Hatırla maddeleri. Todoist görevleri bu mesajda yok — yalnızca o gün
+ * yapılacaklar. `bekleyenler` Worker kuyruğunda duran, Argos'a henüz
  * geçmemiş eklemeler — plana katılıp ⏳ ile gösterilir.
  */
 export function gunMesaji(
   tarih: string,
   bugun: string,
   anlik: Anlik | null,
-  gorevler: TodoistGorev[] | { hata: string },
   bekleyenler: KuyrukKaydi[],
 ): string {
   const gun = anlik?.gunler[tarih];
@@ -659,24 +661,6 @@ export function gunMesaji(
       "<b>🔁 Alışkanlıklar</b>",
       gun.aliskanliklar.map((a) => `${a.yapildi ? "☑" : "☐"} ${kacis(a.ad)}`).join("  "),
     );
-  }
-
-  satirlar.push("", "<b>📋 Görevler</b>");
-  if ("hata" in gorevler) {
-    satirlar.push(`Görevler alınamadı: ${kacis(gorevler.hata)}`);
-  } else if (gorevler.length === 0) {
-    satirlar.push("Görev yok.");
-  } else {
-    const sirali = [...gorevler].sort(
-      (a, b) => kSirala(a.tarih ?? "", b.tarih ?? "") || b.oncelik - a.oncelik,
-    );
-    for (const g of sirali) {
-      const gTarih = g.tarih?.slice(0, 10) ?? "";
-      const gecikmis = gTarih !== "" && gTarih < tarih;
-      const saat = g.tarih && g.tarih.length > 10 ? `${g.tarih.slice(11, 16)} ` : "";
-      const onem = g.oncelik >= 4 ? "‼️ " : g.oncelik === 3 ? "❗ " : "";
-      satirlar.push(`• ${onem}${saat}${kacis(g.icerik)}${gecikmis ? " <i>(gecikmiş)</i>" : ""}`);
-    }
   }
 
   const bekleyenNot = bekleyenler.filter((k) => k.tur === "not");

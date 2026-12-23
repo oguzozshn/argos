@@ -247,21 +247,23 @@ const mesaj = gunMesaji(
   BUGUN,
   BUGUN,
   anlik,
-  [gorev({ icerik: "Rapor <taslak>", tarih: "2026-09-17", oncelik: 4 }), gorev({ icerik: "Toplantı", tarih: "2026-09-19T15:00:00" })],
   [k({ saat: "12:00", konu: "Bekleyen" }), n("not bekliyor"), dk("W38-D6-19")],
 );
 kontrol("başlık", mesaj.startsWith("<b>☀️ Cumartesi 19 Eylül</b>"), mesaj.split("\n")[0]);
 kontrol("bekleyen slot saatine göre araya girer", /09:00[\s\S]*⏳ 12:00  Bekleyen[\s\S]*19:00/.test(mesaj));
-kontrol("HTML kaçışı", mesaj.includes("Rapor &lt;taslak&gt;"));
-kontrol("gecikmiş işareti", mesaj.includes("(gecikmiş)"));
-kontrol("görev saati", mesaj.includes("• 15:00 Toplantı"));
+kontrol("Görevler bölümü yok", !mesaj.includes("Görevler"));
 kontrol("bekleyen not", mesaj.includes("⏳ not bekliyor"));
 kontrol("Telegram'dan işaretlenen slot ⏳ ile ☑", mesaj.includes("☑⏳ 19:00"));
 kontrol("güncelleme satırı İstanbul saatiyle", mesaj.includes("Plan son güncelleme: bugün 09:00"));
-const bos = gunMesaji("2026-09-22", BUGUN, anlik, { hata: "401" }, []);
+const bos = gunMesaji("2026-09-22", BUGUN, anlik, []);
 kontrol("plan yoksa söylenir", bos.includes("Bu günün planı yüklenmemiş."));
-kontrol("Todoist hatası söylenir", bos.includes("Görevler alınamadı: 401"));
-kontrol("anlık hiç yoksa", gunMesaji(BUGUN, BUGUN, null, [], []).includes("Argos henüz plan göndermedi."));
+kontrol("başka gün ☀️ almaz", !bos.startsWith("<b>☀️"));
+kontrol("anlık hiç yoksa", gunMesaji(BUGUN, BUGUN, null, []).includes("Argos henüz plan göndermedi."));
+const gecmisli = anlikKur([{ veri: hafta() }], "2026-09-20", null, "2026-09-20T06:00:00.000Z", 14, 7);
+kontrol(
+  "geçmiş 7 gün de görünümde (dosyadakiler)",
+  esit(Object.keys(gecmisli.gunler), ["2026-09-14", "2026-09-15", "2026-09-16", "2026-09-17", "2026-09-18", "2026-09-19", "2026-09-20"]),
+);
 
 console.log("\n/kapat hedefi");
 const aslot = (o: Partial<AnlikSlot>): AnlikSlot => ({

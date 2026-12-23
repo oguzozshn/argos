@@ -63,7 +63,8 @@ try {
   await anlikGonder(kok, AYAR, BUGUN, "2026-09-19T06:00:00.000Z");
   // Sahte fetch içinde atanıyor; TS bunu göremiyor.
   const gelen = sonAnlik as Anlik | null;
-  kontrol("gönderildi, iki gün (Cmt, Paz)", gelen && Object.keys(gelen.gunler).length === 2);
+  // Hafta dosyası Pzt–Paz; bugün Cmt: önceki 5 gün (Önceki gün için) + Cmt, Paz.
+  kontrol("gönderildi, haftanın yedi günü (geçmiş günler dahil)", gelen && Object.keys(gelen.gunler).length === 7);
   kontrol("Hatırla adedi kurallardan", gelen?.gunler[BUGUN]?.hatirla.length === 1);
 
   console.log("\nkuyruk");

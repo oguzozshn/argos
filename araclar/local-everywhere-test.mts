@@ -65,8 +65,8 @@ eq("tasks waiting in the queue are left out", localTasksForDay(anlik, TODAY, TOD
 eq("old snapshot without local tasks", localTasksForDay({ guncellendi: NOW, gunler: {} }, TODAY, TODAY), []);
 
 console.log("\nTelegram");
-const msg = gunMesaji(TODAY, TODAY, anlik, localTasksForDay(anlik, TODAY, TODAY), []);
-eq("day message lists local tasks under Görevler", msg.includes("<b>📋 Görevler</b>") && msg.includes("18:00 today"), true);
+const msg = gunMesaji(TODAY, TODAY, anlik, []);
+eq("day message has no Görevler section", msg.includes("Görevler"), false);
 const hit = kapatCoz("today", [], localTasksForDay(anlik, TODAY, TODAY));
 eq("/kapat finds a local task and marks it local", hit.tur === "tek" ? [hit.hedef.id, hit.hedef.local] : hit, ["today", { due: "2026-09-27T18:00" }]);
 const todoistHit = kapatCoz("fatura", [], [{ ...shaped, id: "99", icerik: "fatura", source: undefined }]);
